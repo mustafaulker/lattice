@@ -26,7 +26,7 @@
     "test:integration": "LATTICE_INTEGRATION=1 vitest run",
     "smoke:host": "node tools/host-smoke.cjs",
     "package": "npm run build && npm run package --workspaces --if-present",
-    "install:cursor": "node tools/install-cursor.mjs",
+    "install:local": "node tools/install-local.mjs",
     "format": "prettier --write \"**/*.{ts,tsx,mts,cjs,mjs,css,html,json,md,yml}\" --ignore-path .gitignore",
     "format:check": "prettier --check \"**/*.{ts,tsx,mts,cjs,mjs,css,html,json,md,yml}\" --ignore-path .gitignore",
     "verify": "npm run typecheck && npm run test",
