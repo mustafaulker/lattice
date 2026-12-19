@@ -81,6 +81,9 @@ export interface GitLogFilter {
   sort: 'topo' | 'date';
 }
 
+/** Filter bar fields; they apply together, not while typing. */
+export type GitFilterDraft = Omit<GitLogFilter, 'all' | 'branch' | 'unpushed'>;
+
 interface GitUiState {
   initialized: boolean;
   repo: GitRepoState | null;
@@ -94,6 +97,12 @@ interface GitUiState {
   hasMore: boolean;
   logLimit: number;
   logFilter: GitLogFilter;
+  /** Filter bar input that is not applied yet. */
+  filterDraft: GitFilterDraft | null;
+  /** Text boxes that keep their content while another tab is open. */
+  logSearch: string;
+  refSearch: string;
+  consoleInput: string;
   selectedSha: string | null;
   selectedParent: string | null;
   commitFiles: GitCommitFile[];
@@ -144,6 +153,8 @@ interface GitUiState {
   applyState(state: GitRepoState): void;
   loadLog(patch?: Partial<GitLogFilter>): Promise<void>;
   loadMore(): Promise<void>;
+  setFilterDraft(draft: GitFilterDraft): void;
+  setText(field: 'logSearch' | 'refSearch' | 'consoleInput', value: string): void;
   selectCommit(sha: string, parent?: string): Promise<void>;
   clearCommit(): void;
   loadContaining(sha: string): Promise<void>;
@@ -302,6 +313,10 @@ const REPO_DEFAULTS = {
   logLoading: false,
   hasMore: false,
   logFilter: UNPUSHED_FILTER,
+  filterDraft: null,
+  logSearch: '',
+  refSearch: '',
+  consoleInput: '',
   selectedSha: null,
   selectedParent: null,
   commitFiles: [],
@@ -437,7 +452,12 @@ export const useGit = create<GitUiState>((set, get) => ({
     if (patch?.unpushed === true) merged.all = false;
     let filter = resolveLogFilter(merged, get().repo);
     const requestId = ++logRequestSeq;
-    set({ logFilter: filter, logLoading: true });
+    // A new filter replaces what the filter bar shows.
+    set({
+      logFilter: filter,
+      logLoading: true,
+      ...(patch?.author === undefined ? {} : { filterDraft: null }),
+    });
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const result = await bridge.request<GitLogResult>(GIT_METHODS.log, {
@@ -492,6 +512,14 @@ export const useGit = create<GitUiState>((set, get) => ({
         return;
       }
     }
+  },
+
+  setFilterDraft(draft) {
+    set({ filterDraft: draft });
+  },
+
+  setText(field, value) {
+    set({ [field]: value });
   },
 
   async loadMore() {
@@ -678,13 +706,13 @@ export const useGit = create<GitUiState>((set, get) => ({
 
   async runConsole(command) {
     if (!command.trim()) return;
-    set({ consoleLoading: true });
+    set({ consoleLoading: true, consoleInput: '' });
     try {
       await bridge.request<GitConsoleEntry>(GIT_METHODS.consoleRun, { command });
       await get().loadConsole();
       await get().refreshAll();
     } catch (error) {
-      set({ consoleLoading: false });
+      set({ consoleLoading: false, consoleInput: get().consoleInput || command });
       get().toast('error', 'Could not run the git command.', errorDetail(error));
     }
   },
@@ -802,8 +830,8 @@ export const useGit = create<GitUiState>((set, get) => ({
     if (view.kind === 'blame') await get().openBlame(view.path);
     else if (view.kind === 'history') await get().openHistory(view.path);
     else if (view.kind === 'commit') {
-      set({ activeTab: 'log' });
-      // Show every commit: a narrowed filter could hide the requested one.
+      // Show every commit: a search or filter could hide the requested one.
+      set({ activeTab: 'log', logSearch: '' });
       await get().loadLog({
         all: true,
         branch: null,

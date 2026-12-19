@@ -22,7 +22,7 @@ export function RefsPane() {
   const filter = useGit((state) => state.logFilter);
   const stashEntries = useGit((state) => state.stashEntries);
   const worktrees = useGit((state) => state.worktrees);
-  const [search, setSearch] = useState('');
+  const search = useGit((state) => state.refSearch);
   const [favorites, setFavorites] = usePersistentState<string[]>('lattice.git.favoriteBranches', []);
   const [mineOnly, setMineOnly] = usePersistentState<boolean>('lattice.git.refsMineOnly', false);
   const [groupByDir, setGroupByDir] = usePersistentState<boolean>('lattice.git.refsGroupByDir', false);
@@ -386,7 +386,11 @@ export function RefsPane() {
     <>
       <div className="git-refs">
         <div className="git-refs-search">
-          <SearchInput value={search} onChange={setSearch} placeholder="Filter branches" />
+          <SearchInput
+            value={search}
+            onChange={(value) => useGit.getState().setText('refSearch', value)}
+            placeholder="Filter branches"
+          />
         </div>
         {selectedNames.length > 0 && (
           <div className="git-refs-selection">

@@ -25,7 +25,7 @@ import {
   type MenuEntry,
 } from '@lattice/ui/core';
 import { layoutGraph } from '@lattice/protocol';
-import { useGit, type GitLogFilter } from './store';
+import { useGit, type GitFilterDraft, type GitLogFilter } from './store';
 import { CommitGraph, graphWidth } from './CommitGraph';
 import { DiffView } from './DiffView';
 import { RefsPane } from './RefsPane';
@@ -93,8 +93,8 @@ export function LogView() {
   const hasMore = useGit((state) => state.hasMore);
   const selectedSha = useGit((state) => state.selectedSha);
   const changesCount = useGit((state) => state.repo?.entries.length ?? 0);
-  const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
+  const search = useGit((state) => state.logSearch);
+  const [query, setQuery] = useState(search);
   const [searchOptions, setSearchOptions] = usePersistentState<SearchOptions>(
     'lattice.git.logSearchOptions',
     {
@@ -499,7 +499,7 @@ export function LogView() {
                 <div className="git-log-toolbar">
                   <SearchInput
                     value={search}
-                    onChange={setSearch}
+                    onChange={(value) => useGit.getState().setText('logSearch', value)}
                     placeholder="Search commits, authors, hashes"
                   />
                   <button
@@ -759,7 +759,7 @@ export function LogView() {
   );
 }
 
-function filterDraft(filter: GitLogFilter) {
+function filterFields(filter: GitLogFilter): GitFilterDraft {
   return {
     author: filter.author,
     since: filter.since,
@@ -780,19 +780,8 @@ function LogFilterBar({
   onApply: (patch: Partial<GitLogFilter>) => void;
   onClear: () => void;
 }) {
-  const [draft, setDraft] = useState(() => filterDraft(filter));
-  useEffect(() => {
-    setDraft(filterDraft(filter));
-    // oxlint-disable-next-line react/exhaustive-deps -- the filter object is new on every render
-  }, [
-    filter.author,
-    filter.since,
-    filter.until,
-    filter.path,
-    filter.firstParent,
-    filter.noMerges,
-    filter.sort,
-  ]);
+  const draft = useGit((state) => state.filterDraft) ?? filterFields(filter);
+  const setDraft = useGit.getState().setFilterDraft;
 
   const apply = () => onApply(draft);
   const onKeyDown = (event: ReactKeyboardEvent) => {
