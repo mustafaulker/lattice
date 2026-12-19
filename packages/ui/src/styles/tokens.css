@@ -98,6 +98,8 @@
     var(--vscode-widget-border, color-mix(in srgb, var(--lat-fg) 12%, transparent))
   );
   --lat-border-strong: var(--vscode-input-border, color-mix(in srgb, var(--lat-fg) 22%, transparent));
+  /* An empty checkbox is only its border, so themes with faint input borders would hide it. */
+  --lat-border-check: color-mix(in srgb, var(--lat-fg) 42%, transparent);
 
   --lat-accent: var(--vscode-focusBorder, #0078d4);
   --lat-accent-bg: var(--vscode-button-background, #0078d4);
@@ -137,12 +139,15 @@
   --lat-type-zset: #e0b45f;
   --lat-type-stream: #4fc0c9;
 
-  --lat-add-edge: color-mix(in srgb, var(--lat-green) 65%, transparent);
-  --lat-del-edge: color-mix(in srgb, var(--lat-red) 65%, transparent);
-  --lat-add-bg: color-mix(in srgb, #3fb950 15%, transparent);
-  --lat-del-bg: color-mix(in srgb, #f85149 15%, transparent);
-  --lat-add-word: color-mix(in srgb, #3fb950 30%, transparent);
-  --lat-del-word: color-mix(in srgb, #f85149 30%, transparent);
+  /* Changes use the theme's own colours, which also suits themes for colour blindness. */
+  --lat-add-edge: color-mix(in srgb, var(--lat-green) 75%, transparent);
+  --lat-del-edge: color-mix(in srgb, var(--lat-red) 75%, transparent);
+  --lat-add-bg: color-mix(in srgb, var(--lat-green) 11%, transparent);
+  --lat-del-bg: color-mix(in srgb, var(--lat-red) 12%, transparent);
+  --lat-add-gutter: color-mix(in srgb, var(--lat-green) 20%, transparent);
+  --lat-del-gutter: color-mix(in srgb, var(--lat-red) 21%, transparent);
+  --lat-add-word: color-mix(in srgb, var(--lat-green) 28%, transparent);
+  --lat-del-word: color-mix(in srgb, var(--lat-red) 32%, transparent);
 
   /* ---- Elevation ---------------------------------------------------
      Sunken < default < raised < overlay. In dark themes a higher surface
@@ -260,10 +265,12 @@ body.vscode-high-contrast-light {
   --lat-shadow-2: 0 3px 8px rgba(0, 0, 0, 0.08), 0 18px 44px rgba(0, 0, 0, 0.14);
   --lat-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.08);
   --lat-shadow-pop: 0 2px 6px rgba(0, 0, 0, 0.1), 0 16px 40px rgba(0, 0, 0, 0.14);
-  --lat-add-bg: rgba(56, 158, 13, 0.09);
-  --lat-del-bg: rgba(211, 47, 47, 0.09);
-  --lat-add-word: rgba(56, 158, 13, 0.16);
-  --lat-del-word: rgba(211, 47, 47, 0.16);
+  --lat-add-bg: color-mix(in srgb, var(--lat-green) 9%, transparent);
+  --lat-del-bg: color-mix(in srgb, var(--lat-red) 8%, transparent);
+  --lat-add-gutter: color-mix(in srgb, var(--lat-green) 17%, transparent);
+  --lat-del-gutter: color-mix(in srgb, var(--lat-red) 14%, transparent);
+  --lat-add-word: color-mix(in srgb, var(--lat-green) 24%, transparent);
+  --lat-del-word: color-mix(in srgb, var(--lat-red) 20%, transparent);
   --lat-series-1: #257de0;
   --lat-series-2: #f47230;
   --lat-series-3: #00b894;

@@ -1,5 +1,5 @@
 import type { DiffHunk, DiffLine } from '@lattice/protocol';
-import { wordDiff, type DiffSegment } from './diffWords';
+import { similarity, wordDiff, type DiffSegment } from './diffWords';
 import { tokenizeLines, type HighlightToken } from './highlight';
 
 /** One row of the diff body. Split rows hold a line per side; the unified view only uses `left`. */
@@ -10,6 +10,8 @@ export type DiffRow =
 const MAX_HUNK_TOKENS = 4000;
 /** Longer runs of replaced lines are rarely the same lines, so they are not compared word by word. */
 const MAX_WORD_PAIRS = 40;
+/** Below this the words of two lines match by chance. */
+const MIN_SIMILARITY = 0.5;
 const TAB_SIZE = 8;
 
 export function unifiedRows(hunks: DiffHunk[]): DiffRow[] {
@@ -67,7 +69,7 @@ function changeBlock(
 
 const partners = new WeakMap<DiffHunk, Map<number, number>>();
 
-/** Line that replaces, or is replaced by, another line of the hunk. */
+/** The most similar line that replaces, or is replaced by, a line of the hunk. */
 function partnersOf(hunk: DiffHunk): Map<number, number> {
   const known = partners.get(hunk);
   if (known) return known;
@@ -79,10 +81,17 @@ function partnersOf(hunk: DiffHunk): Map<number, number> {
       continue;
     }
     const { deletions, additions, next } = changeBlock(hunk.lines, index);
-    const count = Math.min(deletions.length, additions.length, MAX_WORD_PAIRS);
-    for (let pair = 0; pair < count; pair++) {
-      map.set(deletions[pair]!, additions[pair]!);
-      map.set(additions[pair]!, deletions[pair]!);
+    let first = 0;
+    for (const deletion of deletions.slice(0, MAX_WORD_PAIRS)) {
+      let best = { at: -1, score: MIN_SIMILARITY };
+      for (let at = first; at < Math.min(additions.length, MAX_WORD_PAIRS); at++) {
+        const score = similarity(hunk.lines[deletion]!.text, hunk.lines[additions[at]!]!.text);
+        if (score > best.score) best = { at, score };
+      }
+      if (best.at === -1) continue;
+      map.set(deletion, additions[best.at]!);
+      map.set(additions[best.at]!, deletion);
+      first = best.at + 1;
     }
     index = next;
   }

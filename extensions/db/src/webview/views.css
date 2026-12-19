@@ -135,7 +135,7 @@
 }
 
 .db-welcome-card strong {
-  margin-top: auto;
+  margin-top: var(--lat-space-4);
   font-weight: 600;
 }
 
@@ -400,6 +400,11 @@
   align-items: flex-start;
   gap: var(--lat-space-4);
   cursor: pointer;
+}
+
+/* Level with the first line of the text beside it. */
+.db-switch-row .lat-check {
+  margin-top: 2px;
 }
 
 .db-switch-row small {
@@ -1340,4 +1345,18 @@ pre.db-redis-string {
   background: var(--lat-surface-1);
   user-select: text;
   white-space: pre-wrap;
+}
+
+/* Labels in small boxes are centred by their capitals; the lines of many code fonts are uneven. */
+@supports (text-box: trim-both cap alphabetic) {
+  .db-key-badge {
+    display: inline-block;
+    padding-block: calc((var(--box) - 1cap) / 2);
+    text-align: center;
+    text-box: trim-both cap alphabetic;
+  }
+
+  .db-key-badge {
+    --box: 16px;
+  }
 }

@@ -265,18 +265,18 @@
 .git-log-wip .wip-branch {
   color: var(--lat-fg-dim);
   font-family: var(--lat-mono);
-  font-size: 10.5px;
+  font-size: var(--lat-mono-meta);
 }
 
 .git-log-wip .wip-count {
   color: var(--lat-fg-faint);
   font-family: var(--lat-mono);
-  font-size: 10.5px;
+  font-size: var(--lat-mono-meta);
 }
 
 .git-log-wip .wip-hint {
   color: var(--lat-fg-faint);
-  font-size: 10.5px;
+  font-size: var(--lat-label-size);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   opacity: 0;
@@ -362,7 +362,7 @@
   padding-left: 12px;
   color: var(--lat-fg-faint);
   font-family: var(--lat-mono);
-  font-size: 10.5px;
+  font-size: var(--lat-mono-meta);
   white-space: nowrap;
 }
 
@@ -375,7 +375,7 @@
   padding-left: 12px;
   overflow: hidden;
   color: var(--lat-fg-dim);
-  font-size: 11.5px;
+  font-size: var(--lat-ui-size);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -677,6 +677,7 @@
 .git-file-status.added,
 .git-file-status.untracked,
 .git-file-status.modified,
+.git-file-status.type-changed,
 .git-file-status.deleted,
 .git-file-status.renamed,
 .git-file-status.copied {
@@ -690,7 +691,8 @@
   --tone: var(--lat-green);
 }
 
-.git-file-status.modified {
+.git-file-status.modified,
+.git-file-status.type-changed {
   --tone: var(--lat-yellow);
 }
 
@@ -703,7 +705,7 @@
   --tone: var(--lat-blue);
 }
 
-.git-file-status.conflicted {
+.git-file-status.unmerged {
   --tone: var(--lat-red);
   border-color: color-mix(in srgb, var(--tone) 45%, transparent);
   background: color-mix(in srgb, var(--tone) 18%, transparent);
@@ -978,7 +980,7 @@
 
 .git-diff-scope {
   color: var(--lat-fg-faint);
-  font-size: var(--lat-mono-meta);
+  font-size: var(--lat-label-size);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -1114,7 +1116,6 @@
   grid-template-columns: 46px 46px 20px max-content;
   height: 21px;
   line-height: 21px;
-  box-shadow: inset 3px 0 0 transparent;
   white-space: pre;
   --row-tint: transparent;
 }
@@ -1132,14 +1133,23 @@
 
 .git-diff-line.add {
   background: var(--lat-add-bg);
-  box-shadow: inset 3px 0 0 var(--lat-add-edge);
-  --row-tint: var(--lat-add-bg);
+  --row-tint: var(--lat-add-gutter);
 }
 
 .git-diff-line.del {
   background: var(--lat-del-bg);
-  box-shadow: inset 3px 0 0 var(--lat-del-edge);
-  --row-tint: var(--lat-del-bg);
+  --row-tint: var(--lat-del-gutter);
+}
+
+/* The numbers of changed lines take their colour, so the eye finds them at the edge. */
+.git-diff-line.add > :is(.git-diff-old, .git-diff-new),
+.git-diff-split-cell.add > .git-diff-split-no {
+  color: color-mix(in srgb, var(--lat-green) 75%, var(--lat-fg));
+}
+
+.git-diff-line.del > :is(.git-diff-old, .git-diff-new),
+.git-diff-split-cell.del > .git-diff-split-no {
+  color: color-mix(in srgb, var(--lat-red) 75%, var(--lat-fg));
 }
 
 .git-diff-line.meta {
@@ -1180,12 +1190,12 @@
 /* The row's own left edge sits under an opaque gutter; draw it on the cell. */
 .git-diff-line.add:not(.selectable) > .git-diff-old,
 .git-diff-line.add.selectable > .git-line-check-cell {
-  box-shadow: inset 3px 0 0 var(--lat-add-edge);
+  box-shadow: inset 2px 0 0 var(--lat-add-edge);
 }
 
 .git-diff-line.del:not(.selectable) > .git-diff-old,
 .git-diff-line.del.selectable > .git-line-check-cell {
-  box-shadow: inset 3px 0 0 var(--lat-del-edge);
+  box-shadow: inset 2px 0 0 var(--lat-del-edge);
 }
 
 .git-line-check-cell {
@@ -1259,7 +1269,7 @@
   overflow: visible;
   text-overflow: clip;
   /* The editor's own code colour, so the diff reads like the file does. */
-  color: var(--lat-tok-fg, inherit);
+  color: var(--lat-tok-fg, var(--lat-fg));
 }
 
 /* Soft wrap: long lines fold instead of scrolling. */
@@ -1288,16 +1298,19 @@
   overflow-wrap: anywhere;
 }
 
+.git-diff-code :is(.word-add, .word-del) {
+  padding-block: 2px;
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
 .git-diff-code .word-add {
-  border-radius: 2px;
   background: var(--lat-add-word);
-  box-shadow: inset 0 -1px 0 var(--lat-add-edge);
 }
 
 .git-diff-code .word-del {
-  border-radius: 2px;
   background: var(--lat-del-word);
-  box-shadow: inset 0 -1px 0 var(--lat-del-edge);
 }
 
 .git-blame {
@@ -1508,7 +1521,7 @@
 
 .git-diff-split-cell.add {
   background: var(--lat-add-bg);
-  --row-tint: var(--lat-add-bg);
+  --row-tint: var(--lat-add-gutter);
 }
 
 .git-diff-split-cell.add::before {
@@ -1516,12 +1529,12 @@
 }
 
 .git-diff-split-cell.add > .git-diff-split-no {
-  box-shadow: inset 3px 0 0 var(--lat-add-edge);
+  box-shadow: inset 2px 0 0 var(--lat-add-edge);
 }
 
 .git-diff-split-cell.del {
   background: var(--lat-del-bg);
-  --row-tint: var(--lat-del-bg);
+  --row-tint: var(--lat-del-gutter);
 }
 
 .git-diff-split-cell.del::before {
@@ -1529,7 +1542,7 @@
 }
 
 .git-diff-split-cell.del > .git-diff-split-no {
-  box-shadow: inset 3px 0 0 var(--lat-del-edge);
+  box-shadow: inset 2px 0 0 var(--lat-del-edge);
 }
 
 .git-diff-split-cell.empty {
@@ -1737,7 +1750,7 @@
   height: 12px;
   margin: 4px auto 0;
   padding: 0;
-  border: 1px solid var(--lat-border-strong);
+  border: 1px solid var(--lat-border-check);
   border-radius: calc(var(--lat-radius) * 0.55);
   background: var(--lat-surface-1);
   cursor: pointer;
@@ -1877,7 +1890,7 @@
   border: 1px solid var(--lat-border);
   color: var(--lat-fg-dim);
   font-family: var(--lat-mono);
-  font-size: 10px;
+  font-size: var(--lat-mono-meta);
   line-height: 15px;
   white-space: nowrap;
 }
@@ -2499,12 +2512,6 @@
   min-height: 0;
 }
 
-.git-compare-file {
-  color: var(--lat-fg-dim);
-  font-family: var(--lat-mono);
-  font-size: var(--lat-mono-meta);
-}
-
 /* ── Git console ── */
 .git-console {
   display: flex;
@@ -2672,4 +2679,28 @@
 
 .git-insights .lat-ranking {
   margin: 0 calc(var(--lat-space-3) * -1);
+}
+
+/* Labels in small boxes are centred by their capitals; the lines of many code fonts are uneven. */
+@supports (text-box: trim-both cap alphabetic) {
+  .git-ref-badge .git-ref-label {
+    overflow: clip visible;
+    text-box: trim-both cap alphabetic;
+  }
+
+  .git-log-avatar,
+  .git-file-status {
+    display: inline-block;
+    padding-block: calc((var(--box) - 1cap) / 2);
+    text-align: center;
+    text-box: trim-both cap alphabetic;
+  }
+
+  .git-log-avatar {
+    --box: 20px;
+  }
+
+  .git-file-status {
+    --box: 13px;
+  }
 }

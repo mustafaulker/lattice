@@ -637,10 +637,9 @@
   line-height: 15px;
 }
 
-.db-cell-edited {
-  border-radius: var(--lat-radius-xs);
-  background: var(--lat-accent-soft);
-  box-shadow: inset 2px 0 0 var(--lat-accent);
+.lat-grid-row .cell:has(> .db-cell-edited) {
+  background: color-mix(in srgb, var(--lat-yellow) 20%, transparent);
+  color: var(--lat-fg);
 }
 
 .db-cell-input {
@@ -748,7 +747,7 @@
 
 .db-history-row {
   display: grid;
-  grid-template-columns: 68px minmax(0, 1fr) 104px 34px auto;
+  grid-template-columns: 68px minmax(0, 1fr) auto 46px auto;
   gap: var(--lat-space-4);
   align-items: center;
   min-height: var(--lat-row-tall);

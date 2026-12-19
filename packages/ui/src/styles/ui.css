@@ -331,7 +331,7 @@ textarea {
   height: 15px;
   flex: none;
   padding: 0;
-  border: 1px solid var(--lat-border-strong);
+  border: 1px solid var(--lat-border-check);
   border-radius: calc(var(--lat-radius) * 0.6);
   background: var(--lat-surface-1);
   cursor: pointer;
@@ -1517,4 +1517,23 @@ body:not([data-booted='true']) .lat-app {
 
 .lat-link:hover {
   text-decoration: underline;
+}
+
+/* Labels in small boxes are centred by their capitals; the lines of many code fonts are uneven. */
+@supports (text-box: trim-both cap alphabetic) {
+  .lat-pill .sub {
+    overflow: clip visible;
+    text-box: trim-both cap alphabetic;
+  }
+
+  .lat-btn .count {
+    display: inline-block;
+    padding-block: calc((var(--box) - 1cap) / 2);
+    text-align: center;
+    text-box: trim-both cap alphabetic;
+  }
+
+  .lat-btn .count {
+    --box: 16px;
+  }
 }
