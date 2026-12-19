@@ -3,7 +3,7 @@
   "displayName": "Lattice Git",
   "description": "Commit graph, staging, diffs, branches, blame and history in one tool window.",
   "icon": "media/icon.png",
-  "version": "0.22.1",
+  "version": "0.22.2",
   "publisher": "lattice",
   "license": "MIT",
   "homepage": "https://github.com/mustafaulker/lattice/blob/main/extensions/git/README.md",

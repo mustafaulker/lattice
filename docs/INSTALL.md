@@ -9,8 +9,8 @@ Search for **Lattice Git** or **Lattice Database** in the Extensions view. Updat
 Download the VSIX files from [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest), then choose **... → Install from VSIX...** in the Extensions view or run:
 
 ```bash
-code --install-extension lattice-git-0.22.1.vsix
-code --install-extension lattice-db-0.22.1.vsix
+code --install-extension lattice-git-0.22.2.vsix
+code --install-extension lattice-db-0.22.2.vsix
 ```
 
 Turn on **Auto Update** on the extension's page to receive updates.

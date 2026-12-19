@@ -12,6 +12,7 @@ import {
   IconButton,
   SplitPane,
   bridge,
+  formatShortcut,
   usePersistentState,
   type CodeEditorHandle,
   type MenuEntry,
@@ -19,6 +20,9 @@ import {
 import type { ConsoleTab } from './store';
 import { useDb } from './store';
 import { ResultsGrid } from './ResultsGrid';
+
+const RUN_KEYS = formatShortcut('Mod+Enter');
+const EXPLAIN_KEYS = formatShortcut('Mod+Shift+Enter');
 
 export function ConsoleView({ tab }: { tab: ConsoleTab }) {
   const catalog = useDb((state) => state.catalog);
@@ -100,8 +104,8 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
             icon="play"
             title={
               runMode === 'all'
-                ? 'Run every statement in the console (⌘↵); a selection overrides it'
-                : 'Run the statement under the cursor (⌘↵); a selection overrides it'
+                ? `Run every statement in the console (${RUN_KEYS}); a selection overrides it`
+                : `Run the statement under the cursor (${RUN_KEYS}); a selection overrides it`
             }
             onClick={() => run()}
             disabled={tab.running}
@@ -128,7 +132,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
                   {
                     label: 'Run statement at cursor',
                     icon: 'play',
-                    shortcut: runMode === 'statement' ? '⌘↵' : undefined,
+                    shortcut: runMode === 'statement' ? RUN_KEYS : undefined,
                     disabled: tab.running,
                     onSelect: () => {
                       setRunMode('statement');
@@ -138,7 +142,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
                   {
                     label: 'Run all statements',
                     icon: 'play',
-                    shortcut: runMode === 'all' ? '⌘↵' : undefined,
+                    shortcut: runMode === 'all' ? RUN_KEYS : undefined,
                     disabled: tab.running,
                     onSelect: () => {
                       setRunMode('all');
@@ -149,14 +153,14 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
                   {
                     label: 'Explain at cursor',
                     icon: 'eye',
-                    shortcut: runMode === 'statement' ? '⇧⌘↵' : undefined,
+                    shortcut: runMode === 'statement' ? EXPLAIN_KEYS : undefined,
                     disabled: tab.running,
                     onSelect: () => runAtCursor(true),
                   },
                   {
                     label: 'Explain all',
                     icon: 'eye',
-                    shortcut: runMode === 'all' ? '⇧⌘↵' : undefined,
+                    shortcut: runMode === 'all' ? EXPLAIN_KEYS : undefined,
                     disabled: tab.running,
                     onSelect: () => runAll(true),
                   },
@@ -234,9 +238,9 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
           </span>
         )}
         <span className="db-editor-hint">
-          <kbd>⌘↵</kbd> Run
+          <kbd>{RUN_KEYS}</kbd> Run
           <span className="sep" />
-          <kbd>⇧⌘↵</kbd> Explain
+          <kbd>{EXPLAIN_KEYS}</kbd> Explain
         </span>
       </div>
       {menu && (
@@ -274,7 +278,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
               defaultSchema={defaultSchema}
               onRun={() => runAtCursor()}
               onExplain={() => explain()}
-              placeholder="Write SQL here. ⌘↵ runs the statement under the cursor, a selection, or everything."
+              placeholder={`Write SQL here, then press ${RUN_KEYS} to run it.`}
               ariaLabel="SQL console"
             />
           </div>

@@ -3,7 +3,7 @@
   "displayName": "Lattice Database",
   "description": "PostgreSQL and Redis in one tool window: catalog, SQL console, inline editing and key browser.",
   "icon": "media/icon.png",
-  "version": "0.22.1",
+  "version": "0.22.2",
   "publisher": "lattice",
   "license": "MIT",
   "homepage": "https://github.com/mustafaulker/lattice/blob/main/extensions/db/README.md",

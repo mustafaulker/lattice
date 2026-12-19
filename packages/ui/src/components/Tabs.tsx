@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
 import { ContextMenu, type MenuEntry } from './ContextMenu';
+import { platformShortcut } from '../tooltip';
 
 export interface TabItem {
   id: string;
@@ -70,7 +71,7 @@ export function Tabs({
               role="button"
               aria-label="Close tab"
               title="Close tab"
-              aria-keyshortcuts="Meta+W"
+              aria-keyshortcuts={platformShortcut('Mod+W')}
               tabIndex={0}
               onClick={(event) => {
                 event.stopPropagation();

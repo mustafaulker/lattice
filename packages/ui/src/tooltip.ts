@@ -66,10 +66,22 @@ function triggerFor(node: EventTarget | null): HTMLElement | null {
   return element && !element.closest('.lat-tooltip') ? element : null;
 }
 
-/** Human-readable form of an `aria-keyshortcuts` value. */
+/** Order in which macOS shows modifiers. */
+const MAC_MODIFIER_ORDER = '⌃⌥⇧⌘';
+
+function isMac(): boolean {
+  return /Mac|iPhone|iPad/.test(navigator.userAgent);
+}
+
+/** An `aria-keyshortcuts` value with `Mod` resolved to Command on macOS and Ctrl elsewhere. */
+export function platformShortcut(value: string): string {
+  return value.replace(/\bMod\b/g, isMac() ? 'Meta' : 'Control');
+}
+
+/** Human-readable form of an `aria-keyshortcuts` value; `Mod` is allowed too. */
 export function formatShortcut(value: string): string {
-  const mac = /Mac|iPhone|iPad/.test(navigator.userAgent);
-  const tokens = value
+  const mac = isMac();
+  const tokens = platformShortcut(value)
     .split('+')
     .map((token) => token.trim())
     .filter(Boolean);
@@ -80,6 +92,7 @@ export function formatShortcut(value: string): string {
     if (modifier) keys.push(mac ? modifier.mac : modifier.other);
     else key = KEY_LABELS[token.toLowerCase()] ?? token.toUpperCase();
   }
+  if (mac) keys.sort((a, b) => MAC_MODIFIER_ORDER.indexOf(a) - MAC_MODIFIER_ORDER.indexOf(b));
   if (!key) return keys.join(mac ? '' : '+');
   return mac ? `${keys.join('')}${key}` : [...keys, key].join('+');
 }

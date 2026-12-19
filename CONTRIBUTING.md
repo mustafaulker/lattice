@@ -10,6 +10,7 @@ npm run verify            # typecheck and unit tests
 npm run format            # format files
 npm run package           # build both VSIX files into dist/
 npm run smoke:host        # load the bundled extensions
+npm run install:local     # build and install into VS Code
 npm run test:integration  # needs Docker
 ```
 

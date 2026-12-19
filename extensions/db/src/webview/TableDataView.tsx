@@ -15,6 +15,7 @@ import {
   IconButton,
   Loading,
   bridge,
+  formatShortcut,
   type GridColumn,
   type MenuEntry,
 } from '@lattice/ui/core';
@@ -661,7 +662,7 @@ export function TableDataView({ tab }: { tab: TableTab }) {
                   }`}
                   title={
                     reference
-                      ? `${display ?? 'NULL'} · ⌘-click to open ${reference.schema}.${reference.table}.${reference.column}`
+                      ? `${display ?? 'NULL'} · ${formatShortcut('Mod')}-click to open ${reference.schema}.${reference.table}.${reference.column}`
                       : (display ?? 'NULL')
                   }
                   onContextMenu={(event) => openCellMenu(event, row, columnName)}
