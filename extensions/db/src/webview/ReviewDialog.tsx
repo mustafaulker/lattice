@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
-import { DB_METHODS, inlineParameters, type EditPreview } from '@lattice/protocol';
+import { DB_METHODS, inlineParameters, type EditPreview, plural } from '@lattice/protocol';
 import { bridge, Button, errorDetail, Icon, IconButton, Loading, useEscapeKey } from '@lattice/ui/core';
 import { useDb, type TableTab } from './store';
-import { plural } from './store/core';
 import { draftRowKey, editRequest, pendingChanges } from './store/rows';
 
 const MAX_ROWS = 200;

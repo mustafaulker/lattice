@@ -1,9 +1,8 @@
 import { create } from 'zustand';
 import type { DbCatalog, DbConfig } from '@lattice/protocol';
-import { DEFAULT_UI_CONFIG } from '@lattice/protocol';
+import { DEFAULT_UI_CONFIG, plural } from '@lattice/protocol';
 import { connectionSlice } from './connections';
 import { consoleSlice } from './console';
-import { plural } from './core';
 import { groupSlice } from './groups';
 import { importSlice } from './imports';
 import { redisSlice } from './redis';

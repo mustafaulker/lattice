@@ -34,6 +34,7 @@ import {
   DB_METHODS,
   insertStatements,
   normalizeUiConfig,
+  plural,
 } from '@lattice/protocol';
 import { ConnectionStore } from './connectionStore';
 import { DbManager } from './dbManager';
@@ -453,7 +454,9 @@ export class DbPanel {
         content = toJson(params.columns, params.rows);
     }
     await fs.writeFile(target.fsPath, content, 'utf8');
-    void vscode.window.showInformationMessage(`Exported ${params.rows.length} rows to ${target.fsPath}.`);
+    void vscode.window.showInformationMessage(
+      `Exported ${plural(params.rows.length, 'row')} to ${target.fsPath}.`,
+    );
     return { ok: true, path: target.fsPath };
   }
 }

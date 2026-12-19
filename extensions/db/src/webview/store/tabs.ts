@@ -1,7 +1,7 @@
 import type { SavedTab } from '@lattice/protocol';
-import { DB_KINDS, DB_METHODS } from '@lattice/protocol';
+import { DB_KINDS, DB_METHODS, plural } from '@lattice/protocol';
 import { bridge } from '@lattice/ui/core';
-import { newId, plural, type Slice } from './core';
+import { newId, type Slice } from './core';
 import { NO_CHANGES, pendingChanges } from './rows';
 import { toSavedTab } from './session';
 import type { DbTab, RedisTab } from './types';

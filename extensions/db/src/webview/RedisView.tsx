@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { GROUP_COLORS, type RedisEdit, type TextDraft } from '@lattice/protocol';
+import { GROUP_COLORS, type RedisEdit, type TextDraft, plural } from '@lattice/protocol';
 import {
   Button,
   ContextMenu,
@@ -159,7 +159,7 @@ export function RedisView({ tab }: { tab: RedisTab }) {
               <span className="count">
                 {tab.dbSearch.loading
                   ? 'Searching…'
-                  : `${tab.dbSearch.hits.length} keys · ${tab.dbSearch.databasesScanned} dbs`}
+                  : `${plural(tab.dbSearch.hits.length, 'key')} · ${plural(tab.dbSearch.databasesScanned, 'database')}`}
               </span>
               <IconButton
                 icon="close"

@@ -9,3 +9,4 @@ export * from './sql';
 export * from './theme';
 export * from './ui';
 export * from './webview';
+export * from './text';

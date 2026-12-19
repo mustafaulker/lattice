@@ -7,9 +7,9 @@ import type {
   RedisDatabaseInfo,
   TestConnectionResult,
 } from '@lattice/protocol';
-import { connectionTarget, DB_KINDS, DB_METHODS } from '@lattice/protocol';
+import { connectionTarget, DB_KINDS, DB_METHODS, plural } from '@lattice/protocol';
 import { bridge, errorDetail } from '@lattice/ui/core';
-import { Latest, newId, plural, type DbGet, type Slice } from './core';
+import { Latest, newId, type DbGet, type Slice } from './core';
 import { toSavedTab } from './session';
 import { emptied, MAX_CLOSED, unsavedWork } from './tabs';
 

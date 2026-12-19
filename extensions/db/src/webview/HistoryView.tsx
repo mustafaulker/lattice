@@ -1,3 +1,4 @@
+import { plural } from '@lattice/protocol';
 import type { QueryHistoryEntry } from '@lattice/protocol';
 import { EmptyState, Icon, IconButton, Loading } from '@lattice/ui/core';
 import { useDb, type HistoryTab } from './store';
@@ -47,7 +48,7 @@ export function HistoryView({ tab }: { tab: HistoryTab }) {
                 {entry.sql.replace(/\s+/g, ' ').trim()}
               </span>
               <span className="meta">
-                {entry.rowCount} rows · {entry.durationMs} ms
+                {plural(entry.rowCount, 'row')} · {entry.durationMs} ms
               </span>
               {entry.error ? (
                 <StatusBadge kind="error" text={entry.error} />

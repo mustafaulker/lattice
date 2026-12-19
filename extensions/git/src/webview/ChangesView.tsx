@@ -808,10 +808,11 @@ function CommitPanel() {
           Commit &amp; Push
         </Button>
         {repo.conflicted && <div className="git-commit-warning">Resolve conflicts before committing.</div>}
-        <div className="git-commit-hint">
-          <Icon name={runHooks ? 'info' : 'warning'} size={11} />{' '}
-          {runHooks ? 'Git hooks run on commit.' : 'Git hooks are skipped for this commit.'}
-        </div>
+        {!runHooks && (
+          <div className="git-commit-hint">
+            <Icon name="warning" size={11} /> Git hooks are skipped.
+          </div>
+        )}
       </div>
       {menu}
     </aside>

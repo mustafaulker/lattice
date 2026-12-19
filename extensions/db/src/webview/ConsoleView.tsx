@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { SQLNamespace } from '@codemirror/lang-sql';
 import { format as formatSql } from 'sql-formatter';
 import type { ExportParams, QueryResult } from '@lattice/protocol';
-import { DB_METHODS, statementAtOffset } from '@lattice/protocol';
+import { DB_METHODS, statementAtOffset, plural } from '@lattice/protocol';
 import {
   Button,
   CodeEditor,
@@ -314,7 +314,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
                   <Icon name="success" size={16} />
                   <span>
                     {result.command || 'Statement'} completed
-                    {result.rowCount > 0 ? ` · ${result.rowCount} rows affected` : ''}
+                    {result.rowCount > 0 ? ` · ${plural(result.rowCount, 'row')} affected` : ''}
                   </span>
                   <span className="lat-faint">{result.durationMs} ms</span>
                   {result.notices.length > 0 && <Notices lines={result.notices} />}

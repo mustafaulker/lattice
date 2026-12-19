@@ -7,7 +7,7 @@ import type {
   DbTable,
   RedisDatabaseInfo,
 } from '@lattice/protocol';
-import { DB_KINDS, qualifiedName } from '@lattice/protocol';
+import { DB_KINDS, qualifiedName, plural } from '@lattice/protocol';
 import {
   ContextMenu,
   Icon,
@@ -21,7 +21,6 @@ import {
 } from '@lattice/ui/core';
 import { KIND_ICONS } from './KindIcon';
 import { useCatalog, useDb } from './store';
-import { plural } from './store/core';
 
 /** Collapse key for the pseudo group that holds connections without one. */
 const UNGROUPED = '__ungrouped';

@@ -11,10 +11,6 @@ export function newId(): string {
   return crypto.randomUUID();
 }
 
-export function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`;
-}
-
 export function findTab<K extends TabKind>(get: DbGet, id: string, kind: K): TabOf<K> | undefined {
   const tab = get().tabs.find((item) => item.id === id);
   return tab?.kind === kind ? (tab as TabOf<K>) : undefined;

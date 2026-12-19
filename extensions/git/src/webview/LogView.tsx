@@ -23,7 +23,7 @@ import {
   uiMetrics,
   type MenuEntry,
 } from '@lattice/ui/core';
-import { layoutGraph } from '@lattice/protocol';
+import { layoutGraph, plural } from '@lattice/protocol';
 import { useGit, type GitFilterDraft, type GitLogFilter } from './store';
 import { CommitGraph, graphWidth } from './CommitGraph';
 import { DiffView } from './DiffView';
@@ -620,7 +620,7 @@ export function LogView() {
                   <span className="wip-dot" />
                   <span className="wip-title">Working Changes</span>
                   <span className="wip-branch">{repo.branch ?? 'detached'}</span>
-                  <span className="wip-count">{changesCount} files</span>
+                  <span className="wip-count">{plural(changesCount, 'file')}</span>
                   <span className="grow" />
                   <span className="wip-hint">Open</span>
                 </div>
@@ -1177,7 +1177,7 @@ function CommitDetails({
       </div>
 
       <div className="git-files-head">
-        <span>{files.length} files changed</span>
+        <span>{plural(files.length, 'file')} changed</span>
         <span className="stat">
           <span className="add">+{additions}</span> <span className="del">−{deletions}</span>
         </span>

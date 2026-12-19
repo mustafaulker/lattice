@@ -1,7 +1,7 @@
 import type { ImportResultSummary, ImportSource } from '@lattice/protocol';
-import { DB_METHODS } from '@lattice/protocol';
+import { DB_METHODS, plural } from '@lattice/protocol';
 import { bridge, errorDetail } from '@lattice/ui/core';
-import { plural, type Slice } from './core';
+import { type Slice } from './core';
 
 type Keys =
   | 'importing'

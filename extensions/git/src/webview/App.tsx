@@ -7,7 +7,7 @@ import type {
   GitOpenViewPayload,
   GitRepoState,
 } from '@lattice/protocol';
-import { GIT_METHODS, formatAutoFetchInterval } from '@lattice/protocol';
+import { GIT_METHODS, formatAutoFetchInterval, plural } from '@lattice/protocol';
 import {
   EmptyState,
   Icon,
@@ -261,8 +261,8 @@ function StatusLine() {
       {repo.operation && <span className="err">{repo.operation} in progress</span>}
       <span className="grow" />
       {repo.conflicted && <span className="err">conflicts</span>}
-      <span>{repo.entries.length} changes</span>
-      {repo.stashCount > 0 && <span>{repo.stashCount} stashes</span>}
+      <span>{plural(repo.entries.length, 'change')}</span>
+      {repo.stashCount > 0 && <span>{plural(repo.stashCount, 'stash', 'stashes')}</span>}
       <span>{repo.name}</span>
       {version && (
         <span className="lat-version" title={`Lattice Git ${version}`}>

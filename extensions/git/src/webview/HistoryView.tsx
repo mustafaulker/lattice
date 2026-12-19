@@ -1,3 +1,4 @@
+import { plural } from '@lattice/protocol';
 import type { GitFileHistoryEntry } from '@lattice/protocol';
 import { EmptyState, Icon, IconButton, Loading, type MenuEntry } from '@lattice/ui/core';
 import { useMenu, useRowList } from './rowList';
@@ -72,7 +73,7 @@ export function HistoryView() {
       <div className="git-diff-head">
         <Icon name="history" size={13} />
         <span className="git-diff-path">{fileName(path)}</span>
-        <span className="git-diff-scope">{history.length} commits</span>
+        <span className="git-diff-scope">{plural(history.length, 'commit')}</span>
         <span className="grow" />
         {path && (
           <>

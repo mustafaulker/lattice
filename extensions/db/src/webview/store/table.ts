@@ -1,7 +1,7 @@
 import type { EditResult, TableDataResult } from '@lattice/protocol';
-import { DB_METHODS } from '@lattice/protocol';
+import { DB_METHODS, plural } from '@lattice/protocol';
 import { bridge, errorDetail } from '@lattice/ui/core';
-import { findTab, Latest, newId, openTab, patchTab, plural, type Slice } from './core';
+import { findTab, Latest, newId, openTab, patchTab, type Slice } from './core';
 import { sameTarget } from './connections';
 import {
   draftIdOf,

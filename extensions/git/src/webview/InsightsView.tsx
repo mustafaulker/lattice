@@ -1,3 +1,4 @@
+import { plural } from '@lattice/protocol';
 import { useMemo } from 'react';
 import type { GitInsights } from '@lattice/protocol';
 import { Chart, EmptyState, Heatmap, IconButton, Loading, Ranking, StatTile } from '@lattice/ui/core';
@@ -65,7 +66,7 @@ export function InsightsView() {
           start={start}
           counts={counts}
           unit={['commit', 'commits']}
-          label={`${insights.commits.length} commits in the last year`}
+          label={`${plural(insights.commits.length, 'commit')} in the last year`}
         />
       </section>
       <section>
