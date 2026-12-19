@@ -55,6 +55,7 @@
   --lat-header: 46px;
   --lat-tabstrip: 36px;
   --lat-status: 24px;
+  --lat-grid-head: 38px;
 
   /* ---- 12-step scale ----------------------------------------------
      Steps follow the Radix mapping: 1–2 app surfaces, 3–5 component
@@ -126,6 +127,7 @@
 
   /* Connection kinds and key types keep one colour each, like file icons. */
   --lat-kind-postgres: var(--lat-blue);
+  --lat-kind-sqlite: var(--lat-teal);
   --lat-kind-redis: #e07a5f;
   --lat-type-string: #6aa6f8;
   --lat-type-hash: #d98c7a;
@@ -201,6 +203,16 @@
   --lat-sql-property: #9cdcfe;
   --lat-sql-operator: #d4d4d4;
 
+  /* Chart series, in a fixed order checked for colour blindness and contrast. */
+  --lat-series-1: #338ced;
+  --lat-series-2: #e76624;
+  --lat-series-3: #00a888;
+  --lat-series-4: #d28e05;
+  --lat-series-5: #e24d8b;
+  --lat-series-6: #0aac23;
+  --lat-series-7: #9887ef;
+  --lat-series-8: #eb6263;
+
   /* Lanes stay saturated enough to separate branches, but the graph is read
      as a thread: 8 hues, evenly spaced, all legible on the theme background. */
   --lat-lane-1: #5b9df9;
@@ -243,6 +255,14 @@ body.vscode-light {
   --lat-del-bg: rgba(211, 47, 47, 0.09);
   --lat-add-word: rgba(56, 158, 13, 0.16);
   --lat-del-word: rgba(211, 47, 47, 0.16);
+  --lat-series-1: #257de0;
+  --lat-series-2: #f47230;
+  --lat-series-3: #00b894;
+  --lat-series-4: #f2a600;
+  --lat-series-5: #ee7fac;
+  --lat-series-6: #008a17;
+  --lat-series-7: #6a4ce2;
+  --lat-series-8: #ec4647;
   --lat-lane-1: #2f74d0;
   --lat-lane-2: #8b46a8;
   --lat-lane-3: #138a70;

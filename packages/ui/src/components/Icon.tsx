@@ -1,6 +1,35 @@
 import type { ReactNode, SVGProps } from 'react';
 
 const PATHS = {
+  chart: (
+    <>
+      <path d="M2.5 13.5h11" />
+      <path d="M4.5 11V7.5M8 11V3M11.5 11V5.5" strokeWidth="2" />
+    </>
+  ),
+  schema: (
+    <>
+      <rect x="1.8" y="2.5" width="5" height="4" rx="1" />
+      <rect x="9.2" y="9.5" width="5" height="4" rx="1" />
+      <path d="M4.3 6.5v3a2 2 0 0 0 2 2h2.9" />
+    </>
+  ),
+  activity: <path d="M1.8 8.5h3L6.6 3.6l3 9 1.7-4.1h2.9" />,
+  summary: <path d="M11.8 5V3.2H4.2L8.4 8l-4.2 4.8h7.6V11" />,
+  'file-database': (
+    <>
+      <path d="M3.2 13.8V2.2h6l3.6 3.6v8z" />
+      <ellipse cx="8" cy="8" rx="2.4" ry="1" />
+      <path d="M5.6 8v2.8c0 .6 1.1 1 2.4 1s2.4-.4 2.4-1V8" />
+    </>
+  ),
+  import: (
+    <>
+      <path d="M8 2.2v7.3M5 6.8l3 3 3-3" />
+      <path d="M2.5 10.5v3h11v-3" />
+    </>
+  ),
+  shield: <path d="M8 1.9 13 4v3.8c0 3-2 5.2-5 6.3-3-1.1-5-3.3-5-6.3V4z" />,
   'chevron-right': <path d="M6 3.5 10.5 8 6 12.5" />,
   'chevron-down': <path d="M3.5 6 8 10.5 12.5 6" />,
   'chevron-up': <path d="M3.5 10 8 5.5 12.5 10" />,

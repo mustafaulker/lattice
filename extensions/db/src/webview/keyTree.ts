@@ -45,3 +45,29 @@ export function buildKeyTree(keys: KeyEntry[], separator: string): RedisKeyNode 
   sort(root);
   return root;
 }
+
+export type KeyRow =
+  | { kind: 'folder'; depth: number; node: RedisKeyNode; open: boolean }
+  | { kind: 'key'; depth: number; entry: KeyEntry; label: string };
+
+/** The rows a tree shows: folders first, and what is inside the open ones. */
+export function visibleRows(
+  root: RedisKeyNode,
+  separator: string,
+  isOpen: (path: string) => boolean,
+): KeyRow[] {
+  const rows: KeyRow[] = [];
+  const walk = (node: RedisKeyNode, depth: number): void => {
+    for (const folder of node.folders) {
+      const open = isOpen(folder.path);
+      rows.push({ kind: 'folder', depth, node: folder, open });
+      if (open) walk(folder, depth + 1);
+    }
+    for (const entry of node.keys) {
+      const label = entry.key.slice(depth > 0 ? node.path.length + separator.length : 0);
+      rows.push({ kind: 'key', depth, entry, label });
+    }
+  };
+  walk(root, 0);
+  return rows;
+}

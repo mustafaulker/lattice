@@ -28,8 +28,9 @@ import {
   indentOnInput,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { PostgreSQL, sql as sqlLang, type SQLNamespace } from '@codemirror/lang-sql';
+import { PostgreSQL, sql as sqlLang, SQLite, type SQLNamespace } from '@codemirror/lang-sql';
 import { tags } from '@lezer/highlight';
+import type { SqlDialect } from '@lattice/protocol';
 
 export interface CodeEditorHandle {
   focus(): void;
@@ -49,6 +50,7 @@ export interface CodeEditorProps {
   value: string;
   onChange?: (value: string) => void;
   language?: 'sql' | 'text';
+  dialect?: SqlDialect;
   readOnly?: boolean;
   schema?: SQLNamespace;
   defaultSchema?: string;
@@ -64,6 +66,7 @@ export const CodeEditor = forwardRef(function CodeEditor(
     value,
     onChange,
     language = 'sql',
+    dialect = 'postgres',
     readOnly = false,
     schema,
     defaultSchema,
@@ -88,7 +91,7 @@ export const CodeEditor = forwardRef(function CodeEditor(
 
   const languageExtensions = () =>
     language === 'sql'
-      ? sqlLang({ dialect: PostgreSQL, schema, defaultSchema, upperCaseKeywords: true })
+      ? sqlLang({ dialect: dialect === 'sqlite' ? SQLite : PostgreSQL, schema, defaultSchema })
       : [];
   const readOnlyExtensions = () => [EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)];
 
@@ -279,7 +282,7 @@ export const CodeEditor = forwardRef(function CodeEditor(
     if (!view) return;
     view.dispatch({ effects: languageCompartment.current.reconfigure(languageExtensions()) });
     // oxlint-disable-next-line react/exhaustive-deps -- languageExtensions reads only these values
-  }, [language, schema, defaultSchema]);
+  }, [language, dialect, schema, defaultSchema]);
 
   useEffect(() => {
     const view = viewRef.current;

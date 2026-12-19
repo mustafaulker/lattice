@@ -31,6 +31,7 @@ import type {
 import { DB_KINDS, DB_METHODS, insertStatements, normalizeUiConfig } from '@lattice/protocol';
 import { ConnectionStore } from './connectionStore';
 import { DbManager } from './dbManager';
+import { Importer } from './importer';
 import { getWebviewHtml } from './webviewAssets';
 
 export class DbPanel {
@@ -38,6 +39,7 @@ export class DbPanel {
   static current: DbPanel | undefined;
 
   private disposed = false;
+  private readonly importer: Importer;
 
   static show(context: vscode.ExtensionContext, store: ConnectionStore, manager: DbManager): DbPanel {
     if (DbPanel.current) {
@@ -70,6 +72,7 @@ export class DbPanel {
     private readonly store: ConnectionStore,
     private readonly manager: DbManager,
   ) {
+    this.importer = new Importer(store);
     this.panel.webview.options = {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'dist', 'webview')],
@@ -178,6 +181,9 @@ export class DbPanel {
         await this.store.delete(id);
         return this.store.summaries();
       }
+      case DB_METHODS.forgetPassword:
+        await this.store.forgetPassword(String(p.id));
+        return this.store.summaries();
       case DB_METHODS.testConnection: {
         const input = p as unknown as { profile: ConnectionProfile; password?: string | null };
         return this.manager.testConnection(input.profile, input.password ?? undefined);
@@ -266,19 +272,8 @@ export class DbPanel {
       }
       case DB_METHODS.previewEdits:
         return this.manager.previewEdits(p as unknown as EditRequest);
-      case DB_METHODS.submitEdits: {
-        const request = p as unknown as EditRequest;
-        if (readConfig().confirmWrites) {
-          const preview = await this.manager.previewEdits(request);
-          const confirmed = await this.confirm(
-            'Submit row changes?',
-            preview.statements.map((statement) => `${statement.sql};`).join('\n\n'),
-            'Submit',
-          );
-          if (!confirmed) return { updated: 0, inserted: 0, deleted: 0, durationMs: 0, cancelled: true };
-        }
-        return this.manager.submitEdits(request);
-      }
+      case DB_METHODS.submitEdits:
+        return this.manager.submitEdits(p as unknown as EditRequest);
       case DB_METHODS.ddl:
         return this.manager.ddl({
           connectionId: String(p.connectionId),
@@ -381,6 +376,17 @@ export class DbPanel {
         await this.manager.redisSave(params);
         return { ok: true };
       }
+      case DB_METHODS.importScan:
+        return this.importer.scan();
+      case DB_METHODS.importFiles:
+        return this.importer.files();
+      case DB_METHODS.importText:
+        return this.importer.text(String(p.text ?? ''));
+      case DB_METHODS.importApply:
+        return this.importer.apply(
+          (p.keys ?? []) as string[],
+          p.scope === 'workspace' ? 'workspace' : 'global',
+        );
       case DB_METHODS.pickFile: {
         const [file] =
           (await vscode.window.showOpenDialog({

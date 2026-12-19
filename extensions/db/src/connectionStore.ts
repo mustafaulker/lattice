@@ -257,6 +257,10 @@ export class ConnectionStore {
     if (this.lastConnectionId === id) await this.setLastConnectionId(undefined);
   }
 
+  async forgetPassword(id: string): Promise<void> {
+    await this.context.secrets.delete(SECRET_PREFIX + id);
+  }
+
   async password(id: string): Promise<string | undefined> {
     return this.context.secrets.get(SECRET_PREFIX + id);
   }

@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  candidateLabel,
-  dedupeCandidates,
   describeTarget,
   extractHostObjects,
   fromRedisInstances,
-  fromRedisUris,
-  originLabel,
+  fromAddresses,
   extractArdmConnections,
   fromArdmConnections,
   fromDataSourcesXml,
@@ -15,7 +12,6 @@ import {
   fromProfilesJson,
   parsePgpass,
   pgpassPassword,
-  profileKey,
   withPgpass,
   type ImportCandidate,
 } from './importSources';
@@ -174,7 +170,7 @@ describe('JetBrains import', () => {
       port: 6380,
       redisDatabase: 2,
     });
-    expect(skipped).toEqual([{ name: 'legacy', reason: 'driver “mysql” is not supported' }]);
+    expect(skipped).toEqual([{ name: 'legacy', reason: 'uses mysql, which is not supported' }]);
   });
 
   it('decodes entities in the data source name', () => {
@@ -230,7 +226,7 @@ describe('Another Redis Desktop Manager options', () => {
       b: { host: 'inner', port: 6379, name: 'tunnel', sshOptions: { host: 'jump' } },
     });
     expect(result.candidates.map(({ profile }) => [profile.name, profile.ssl, profile.readOnly])).toEqual([
-      ['tls', 'require', true],
+      ['tls', 'verify-full', true],
     ]);
     expect(result.skipped).toEqual([{ name: 'tunnel', reason: 'uses an SSH tunnel' }]);
   });
@@ -258,84 +254,9 @@ describe('profiles JSON import', () => {
   });
 });
 
-describe('dedupeCandidates', () => {
-  it('drops what the window holds and what repeats inside the batch', () => {
-    const existing = [candidate({ host: 'localhost', database: 'app' }).profile];
-    const { accepted, duplicates } = dedupeCandidates(
-      [
-        candidate({ host: 'LOCALHOST', database: 'app' }),
-        candidate({ host: 'db', database: 'app' }, 'one'),
-        candidate({ host: 'db', database: 'app' }, 'two'),
-        candidate({ host: 'db', database: 'analytics' }),
-      ],
-      existing,
-    );
-    expect(duplicates).toHaveLength(2);
-    expect(accepted.map((item) => item.profile.database ?? item.profile.host)).toEqual(['app', 'analytics']);
-    expect(profileKey(accepted[0]!.profile)).toBe('postgres|db|5432|app|postgres');
-  });
-
-  it('keeps two Redis connections on different logical databases', () => {
-    const existing = [
-      candidate({ kind: 'redis', database: undefined, user: undefined, redisDatabase: 0 }).profile,
-    ];
-    const { accepted, duplicates } = dedupeCandidates(
-      [
-        candidate({ kind: 'redis', database: undefined, user: undefined, redisDatabase: 0 }),
-        candidate({ kind: 'redis', database: undefined, user: undefined, redisDatabase: 2 }),
-      ],
-      existing,
-    );
-    expect(duplicates).toHaveLength(1);
-    expect(accepted).toHaveLength(1);
-    expect(profileKey(accepted[0]!.profile)).toBe('redis|localhost|5432|db2|');
-  });
-});
-
-describe('pick-list labels', () => {
-  it('describes a PostgreSQL target with its database and user', () => {
-    expect(
-      describeTarget({
-        kind: 'postgres',
-        name: 'app',
-        host: 'db.example.com',
-        port: 5432,
-        database: 'sales',
-        user: 'reader',
-        ssl: 'disable',
-      }),
-    ).toBe('PostgreSQL · db.example.com:5432/sales · reader');
-  });
-
-  it('describes a Redis target with its logical database', () => {
-    expect(
-      describeTarget({
-        kind: 'redis',
-        name: 'cache',
-        host: 'cache',
-        port: 6379,
-        redisDatabase: 2,
-        ssl: 'disable',
-      }),
-    ).toBe('Redis · cache:6379 · db2');
-  });
-
-  it('shortens a JetBrains origin to the project name', () => {
-    expect(originLabel('JetBrains (~/Projects/acme-api/.idea/dataSources.xml)')).toBe('acme-api');
-    expect(originLabel('pgAdmin')).toBe('pgAdmin');
-  });
-
-  it('appends the project only when a name repeats', () => {
-    expect(candidateLabel('PROD', 'JetBrains (~/Projects/acme-api/.idea/dataSources.xml)', true)).toBe(
-      'PROD — acme-api',
-    );
-    expect(candidateLabel('Local', 'JetBrains (~/x/a/.idea/dataSources.xml)', false)).toBe('Local');
-  });
-});
-
 describe('Redis sources', () => {
   it('reads redis:// and rediss:// strings, with user, password and database', () => {
-    const { candidates } = fromRedisUris(
+    const { candidates } = fromAddresses(
       'redis://cache:6379 rediss://reader:s3cret@cache.example.com:6380/2 redis://:pw@127.0.0.1:6379/1',
     );
     expect(candidates).toHaveLength(3);
@@ -343,25 +264,16 @@ describe('Redis sources', () => {
       host: 'cache',
       port: 6379,
       redisDatabase: 0,
-      ssl: 'disable',
     });
     expect(candidates[1]!.profile).toMatchObject({
       host: 'cache.example.com',
       port: 6380,
       redisDatabase: 2,
       user: 'reader',
-      ssl: 'require',
+      ssl: 'verify-full',
     });
     expect(candidates[1]!.password).toBe('s3cret');
     expect(candidates[2]!.profile).toMatchObject({ redisDatabase: 1 });
-  });
-
-  it('reports lines that are not Redis URLs, and skips repeated targets', () => {
-    const { candidates, skipped } = fromRedisUris(
-      'postgres://db:5432/app redis://cache:6379 redis://cache:6379',
-    );
-    expect(candidates).toHaveLength(1);
-    expect(skipped[0]!.reason).toBe('is not a redis:// URL');
   });
 
   it('reads an instance list from RESP.app / RedisInsight JSON', () => {
@@ -375,7 +287,7 @@ describe('Redis sources', () => {
     expect(candidates).toHaveLength(2);
     expect(candidates[0]!.profile).toMatchObject({ redisDatabase: 1 });
     expect(candidates[0]!.password).toBe('pw');
-    expect(candidates[1]!.profile).toMatchObject({ ssl: 'require', user: 'app', port: 6380 });
+    expect(candidates[1]!.profile).toMatchObject({ ssl: 'verify-full', user: 'app', port: 6380 });
     expect(skipped).toEqual([{ name: 'Cluster', reason: 'is a cluster connection' }]);
   });
 

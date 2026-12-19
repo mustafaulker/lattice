@@ -4,6 +4,7 @@ import { DEFAULT_UI_CONFIG } from '@lattice/protocol';
 import { connectionSlice } from './connections';
 import { consoleSlice } from './console';
 import { groupSlice } from './groups';
+import { importSlice } from './imports';
 import { redisSlice } from './redis';
 import type { DbUiState } from './state';
 import { tableSlice } from './table';
@@ -16,6 +17,7 @@ export type * from './types';
 export const useDb = create<DbUiState>((set, get) => ({
   ...connectionSlice(set, get),
   ...groupSlice(set, get),
+  ...importSlice(set, get),
   ...tabSlice(set, get),
   ...consoleSlice(set, get),
   ...tableSlice(set, get),

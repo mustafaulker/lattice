@@ -3,10 +3,11 @@ import type {
   ConnectionSummary,
   ConnectResult,
   DbCatalog,
+  DbKind,
   RedisDatabaseInfo,
   TestConnectionResult,
 } from '@lattice/protocol';
-import { DB_METHODS } from '@lattice/protocol';
+import { DB_KINDS, DB_METHODS } from '@lattice/protocol';
 import { bridge, errorDetail } from '@lattice/ui/core';
 import { Latest, newId, plural, type DbGet, type Slice } from './core';
 import { unsavedWork } from './tabs';
@@ -32,10 +33,11 @@ type Keys =
   | 'refreshCatalog'
   | 'refreshRedisDatabases'
   | 'openDialog'
-  | 'newConnectionInGroup'
+  | 'newConnection'
   | 'closeDialog'
   | 'setDialog'
   | 'testDialog'
+  | 'forgetPassword'
   | 'saveDialog';
 
 export const connectionSlice: Slice<Keys> = (set, get) => {
@@ -243,8 +245,8 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
       });
     },
 
-    newConnectionInGroup(groupId) {
-      const initial = { ...blankProfile(), groupId };
+    newConnection(kind, groupId) {
+      const initial = { ...blankProfile(kind), groupId };
       set({ dialog: { profile: initial, initial, password: '', hasPassword: false, editing: false } });
     },
 
@@ -292,6 +294,23 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
       if (get().dialog === pending) get().setDialog({ testing: false, test });
     },
 
+    async forgetPassword(id) {
+      const name = profileOf(get, id)?.name ?? 'this connection';
+      const confirmed = await get().confirm(
+        `Forget the password of “${name}”?`,
+        'It is removed from the system keychain.',
+        'Forget',
+      );
+      if (!confirmed) return;
+      try {
+        const connections = await bridge.request<ConnectionSummary[]>(DB_METHODS.forgetPassword, { id });
+        get().setConnections(connections);
+        get().setDialog({ hasPassword: false });
+      } catch (error) {
+        get().toast('error', 'Could not remove the password.', errorDetail(error));
+      }
+    },
+
     async saveDialog(connect) {
       const dialog = get().dialog;
       if (!dialog || get().saving) return;
@@ -333,15 +352,16 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return rest;
 }
 
-function blankProfile(): ConnectionProfile {
+function blankProfile(kind: DbKind = 'postgres'): ConnectionProfile {
+  const { port = 0, user, database } = DB_KINDS[kind];
   return {
     id: newId(),
-    kind: 'postgres',
-    name: 'Local PostgreSQL',
-    host: 'localhost',
-    port: 5432,
-    database: 'postgres',
-    user: 'postgres',
+    kind,
+    name: '',
+    host: port ? 'localhost' : '',
+    port,
+    database,
+    user,
     ssl: 'disable',
     scope: 'global',
     createdAt: Date.now(),

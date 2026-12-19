@@ -7,7 +7,7 @@ import type {
   DbTable,
   RedisDatabaseInfo,
 } from '@lattice/protocol';
-import { qualifiedName } from '@lattice/protocol';
+import { DB_KINDS, qualifiedName } from '@lattice/protocol';
 import {
   ContextMenu,
   Icon,
@@ -19,6 +19,7 @@ import {
   type MenuEntry,
   type TreeNode,
 } from '@lattice/ui/core';
+import { KIND_ICONS } from './KindIcon';
 import { useCatalog, useDb } from './store';
 
 /** Collapse key for the pseudo group that holds connections without one. */
@@ -56,6 +57,8 @@ function toggleKey(key: string): (all: string[]) => string[] {
 }
 
 const NO_DATABASES: RedisDatabaseInfo[] = [];
+/** From this many connections on, the list gets a filter. */
+const MANY = 8;
 
 /** Memoized: it has no props, and must not render again for every key typed into a console. */
 export const ConnectionSidebar = memo(function ConnectionSidebar() {
@@ -86,23 +89,21 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
     false,
   );
   const [connectionFilter, setConnectionFilter] = useState('');
-  const [kindFilter, setKindFilter] = useState<'all' | 'postgres' | 'redis'>('all');
   const workspace = useDb((state) => state.workspace);
 
   // A filter flattens the list: empty group headers would hide the matches.
-  const filtering = connectionFilter.trim().length > 0 || kindFilter !== 'all';
+  const filtering = connectionFilter.trim().length > 0;
   const ungroupedCollapsed = collapsed.includes(UNGROUPED);
   const matches = useMemo(() => {
     const needle = connectionFilter.trim().toLowerCase();
     return connections.filter(({ profile: item }) => {
-      if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
       if (!needle) return true;
       const group = allGroups.find((entry) => entry.id === item.groupId)?.name ?? '';
-      return [item.name, item.host, item.database, group].some((value) =>
-        (value ?? '').toLowerCase().includes(needle),
+      return [item.name, item.host, item.database, item.file, DB_KINDS[item.kind].label, group].some(
+        (value) => (value ?? '').toLowerCase().includes(needle),
       );
     });
-  }, [connections, allGroups, connectionFilter, kindFilter]);
+  }, [connections, allGroups, connectionFilter]);
 
   // Project profiles live in this folder's storage, global ones in every
   // window; the sidebar keeps the two apart so the difference stays visible.
@@ -231,7 +232,7 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
         {
           label: 'New Connection',
           icon: 'plus',
-          onSelect: () => useDb.getState().newConnectionInGroup(group.id),
+          onSelect: () => useDb.getState().newConnection(undefined, group.id),
         },
         {
           label: 'New Subgroup…',
@@ -333,7 +334,7 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
                   icon="plus"
                   label={`New connection in ${group.name}`}
                   size={11}
-                  onClick={() => useDb.getState().newConnectionInGroup(group.id)}
+                  onClick={() => useDb.getState().newConnection(undefined, group.id)}
                 />
                 <IconButton
                   icon="edit"
@@ -366,9 +367,13 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
       <div
         key={item.id}
         className={`db-conn-row ${active ? 'active' : ''}`}
-        title={`${item.host}:${item.port}${item.scope === 'workspace' ? ' — this project only' : ''}${
-          hasPassword ? '' : ' — no saved password'
-        }`}
+        title={[
+          item.file ?? `${item.host}:${item.port}`,
+          item.scope === 'workspace' && 'In this project only',
+          !hasPassword && !item.file && 'No saved password',
+        ]
+          .filter(Boolean)
+          .join('\n')}
         role="button"
         tabIndex={0}
         onClick={() => void useDb.getState().selectConnection(item.id)}
@@ -382,7 +387,7 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
           style={item.color ? { background: item.color } : undefined}
         />
         <Icon
-          name={item.icon ?? (item.kind === 'redis' ? 'layers' : 'database')}
+          name={item.icon ?? KIND_ICONS[item.kind]}
           size={14}
           className={`db-kind-${item.kind}`}
           style={item.icon && item.color ? { color: item.color } : undefined}
@@ -393,6 +398,7 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
         ) : (
           <span className="sub">{item.kind === 'redis' ? `:${item.port}` : (item.database ?? '')}</span>
         )}
+        {item.readOnly && <Icon name="lock" size={10} className="lock" aria-label="Read-only" />}
       </div>
     );
   };
@@ -476,6 +482,12 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
           </button>
           <span className="grow" />
           <IconButton
+            icon="import"
+            label="Import from another client"
+            size={13}
+            onClick={() => void useDb.getState().openImport()}
+          />
+          <IconButton
             icon="folder-plus"
             label="New group"
             size={13}
@@ -488,23 +500,13 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
             onClick={() => useDb.getState().openDialog()}
           />
         </div>
-        {!connectionsClosed && (
+        {!connectionsClosed && (connections.length >= MANY || connectionFilter) && (
           <div className="db-connections-filter">
             <SearchInput
               value={connectionFilter}
               onChange={setConnectionFilter}
               placeholder="Filter connections"
             />
-            <select
-              className="lat-select db-kind-filter"
-              value={kindFilter}
-              title="Show only one kind of connection"
-              onChange={(event) => setKindFilter(event.target.value as 'all' | 'postgres' | 'redis')}
-            >
-              <option value="all">All</option>
-              <option value="postgres">PostgreSQL</option>
-              <option value="redis">Redis</option>
-            </select>
           </div>
         )}
         {!connectionsClosed && (
@@ -649,7 +651,7 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
           </>
         )}
 
-        {profile?.kind === 'postgres' && activeState?.connected && (
+        {profile && DB_KINDS[profile.kind].family === 'sql' && activeState?.connected && (
           <>
             <div className="lat-side-head db-explorer-head">
               <button
@@ -735,22 +737,6 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
                 ))}
               </div>
             )}
-            <div className="db-redis-actions">
-              <button
-                type="button"
-                className="lat-btn"
-                onClick={() => activeId && void useDb.getState().openRedis(activeId)}
-              >
-                <Icon name="key" size={12} /> Key Browser
-              </button>
-              <button
-                type="button"
-                className="lat-btn"
-                onClick={() => activeId && useDb.getState().openRedisConsole(activeId, redisDatabase)}
-              >
-                <Icon name="terminal" size={12} /> Command Console
-              </button>
-            </div>
           </>
         )}
       </aside>
@@ -767,6 +753,8 @@ export function currentRedisDatabase(state: ReturnType<typeof useDb.getState>): 
   if (browser?.kind === 'redis') return browser.db;
   return state.connections.find((item) => item.profile.id === state.activeId)?.profile.redisDatabase ?? 0;
 }
+
+const estimate = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
 
 /** Tree nodes of a catalog, with the table behind each node; names may hold any character. */
 function buildTree(catalog: DbCatalog, filter: string): { nodes: TreeNode[]; tables: Map<string, DbTable> } {
@@ -798,7 +786,7 @@ function buildTree(catalog: DbCatalog, filter: string): { nodes: TreeNode[]; tab
       desc: table.columns.some((column) => column.isPrimaryKey)
         ? `${table.columns.length} cols`
         : `${table.columns.length} cols · no PK`,
-      meta: table.rowEstimate && table.rowEstimate > 0 ? String(table.rowEstimate) : undefined,
+      meta: table.rowEstimate && table.rowEstimate > 0 ? estimate.format(table.rowEstimate) : undefined,
       title: table.comment ?? table.name,
     }));
     const viewNodes: TreeNode[] = visibleViews.map((view) => ({

@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { Client, Pool, type ClientConfig, type FieldDef, type QueryResult as PgQueryResult } from 'pg';
 import Cursor from 'pg-cursor';
 import type {
@@ -32,7 +31,7 @@ import {
   splitSqlStatements,
   stripLeadingComments,
 } from '@lattice/protocol';
-import { MESSAGES, ScriptError, withinTime, type SqlService } from './services';
+import { MESSAGES, readCertificate, ScriptError, withinTime, type SqlService } from './services';
 
 const RAW_TYPES = {
   getTypeParser(oid: number) {
@@ -764,7 +763,8 @@ export class PgService implements SqlService {
            nullif(concat_ws(' ', wait_event_type, wait_event), '') as wait_event,
            coalesce(backend_type, 'client backend') as backend_type
          from pg_stat_activity
-         where ($1::boolean or state is distinct from 'idle')
+         where coalesce(backend_type, 'client backend') = 'client backend'
+           and ($1::boolean or state is distinct from 'idle')
          order by query_start desc nulls last, pid`,
         [params.includeIdle === true],
       ),
@@ -1260,14 +1260,7 @@ function parseReference(
 
 function sslOptions(profile: ConnectionProfile): ClientConfig['ssl'] {
   if (!profile.ssl || profile.ssl === 'disable') return false;
-  let ca: Buffer | undefined;
-  if (profile.sslCaPath) {
-    try {
-      ca = readFileSync(profile.sslCaPath);
-    } catch {
-      throw new Error(`Could not read the CA certificate at ${profile.sslCaPath}.`);
-    }
-  }
+  const ca = readCertificate(profile.sslCaPath);
   if (profile.ssl === 'verify-full') return { rejectUnauthorized: true, ca };
   // As in psql, a CA certificate makes the other modes check the issuer, but not the host name.
   if (ca) return { rejectUnauthorized: true, ca, checkServerIdentity: () => undefined };

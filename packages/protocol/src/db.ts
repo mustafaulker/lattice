@@ -440,8 +440,6 @@ export interface EditResult {
   inserted: number;
   deleted: number;
   durationMs: number;
-  /** The user declined the confirmation; nothing was saved. */
-  cancelled?: boolean;
 }
 
 export interface DdlResult {
@@ -598,4 +596,31 @@ export interface RedisSearchAllResult {
   /** True when the hit or time budget stopped the scan early. */
   truncated: boolean;
   durationMs: number;
+}
+
+/** A connection found in another client. Its password stays in the host. */
+export interface ImportEntry {
+  key: string;
+  name: string;
+  kind: DbKind;
+  /** Server and database, or the file. */
+  target: string;
+  hasPassword: boolean;
+  /** Already saved here. */
+  exists: boolean;
+}
+
+export interface ImportSource {
+  label: string;
+  entries: ImportEntry[];
+  /** Connections that cannot be used here, with the reason. */
+  skipped: { name: string; reason: string }[];
+}
+
+export interface ImportResultSummary {
+  imported: number;
+  withoutPassword: number;
+  failed: { name: string; reason: string }[];
+  connections: ConnectionSummary[];
+  groups: ConnectionGroup[];
 }

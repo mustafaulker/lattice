@@ -1,3 +1,4 @@
+import { DB_KINDS, type SqlDialect } from '@lattice/protocol';
 import type { DbUiState } from './state';
 import type { DbTab, TabKind, TabOf } from './types';
 
@@ -17,6 +18,11 @@ export function plural(count: number, noun: string): string {
 export function findTab<K extends TabKind>(get: DbGet, id: string, kind: K): TabOf<K> | undefined {
   const tab = get().tabs.find((item) => item.id === id);
   return tab?.kind === kind ? (tab as TabOf<K>) : undefined;
+}
+
+export function dialectOf(get: DbGet, connectionId: string): SqlDialect {
+  const profile = get().connections.find((item) => item.profile.id === connectionId)?.profile;
+  return (profile && DB_KINDS[profile.kind].dialect) ?? 'postgres';
 }
 
 /** Changes a tab if it still exists; a late response must not bring a closed one back. */

@@ -584,10 +584,9 @@ textarea {
   min-width: 0;
 }
 
-/* Shared label style for pane titles and grid column heads. */
+/* Shared label style for pane titles. */
 .lat-side-head,
-.lat-group-title,
-.lat-grid-head .cell {
+.lat-group-title {
   font-size: var(--lat-label-size);
   font-weight: 600;
   letter-spacing: var(--lat-label-track);
@@ -705,7 +704,7 @@ textarea {
   z-index: 2;
   display: grid;
   align-items: stretch;
-  height: 32px;
+  height: var(--lat-grid-head);
   border-bottom: 1px solid var(--lat-border-strong);
   background: linear-gradient(180deg, var(--lat-surface-2), var(--lat-surface-1));
 }
@@ -735,9 +734,10 @@ textarea {
   align-items: center;
   gap: var(--lat-space-2);
   overflow: hidden;
-  color: var(--lat-fg-dim);
-  font-size: 11px;
-  letter-spacing: 0.04em;
+  color: var(--lat-fg);
+  font-size: var(--lat-ui-size);
+  font-weight: 600;
+  line-height: 1.2;
   text-overflow: ellipsis;
 }
 
@@ -756,11 +756,43 @@ textarea {
 
 .lat-grid-head .cell .sub {
   color: color-mix(in srgb, var(--lat-fg-dim) 82%, transparent);
-  font-family: var(--lat-mono);
-  font-size: var(--lat-mono-meta);
-  font-weight: 400;
-  letter-spacing: 0;
-  text-transform: none;
+  overflow: hidden;
+  max-width: 100%;
+  font-size: var(--lat-label-size);
+  line-height: 1.2;
+  text-overflow: ellipsis;
+}
+
+.lat-grid-head .menu {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--lat-radius-xs);
+  background: var(--lat-surface-3);
+  color: var(--lat-fg-dim);
+  opacity: 0;
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+
+.lat-grid-head .cell.right .menu {
+  right: auto;
+  left: 6px;
+}
+
+.lat-grid-head .cell:hover .menu,
+.lat-grid-head .menu:focus-visible {
+  opacity: 1;
+}
+
+.lat-grid-head .menu:hover {
+  color: var(--lat-fg);
 }
 
 .lat-grid-head .rownum {
@@ -769,7 +801,7 @@ textarea {
 
 .lat-grid-filters {
   position: sticky;
-  top: 32px;
+  top: var(--lat-grid-head);
   z-index: 2;
   align-items: stretch;
   height: 30px;
@@ -1394,4 +1426,95 @@ body:not([data-booted='true']) .lat-app {
   min-height: 100vh;
   color: var(--lat-fg-dim);
   font-size: var(--lat-ui-size);
+}
+
+/* A small set of choices that exclude each other. */
+.lat-segmented {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--lat-radius);
+  background: var(--lat-surface-2);
+}
+
+.lat-segmented button {
+  display: inline-flex;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+  gap: var(--lat-space-2);
+  padding: 0 var(--lat-space-4);
+  border: 0;
+  border-radius: calc(var(--lat-radius) - 2px);
+  background: transparent;
+  color: var(--lat-fg-dim);
+  font: inherit;
+  font-family: var(--lat-font);
+  font-size: var(--lat-meta-size);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--lat-fast) var(--lat-ease),
+    color var(--lat-fast) var(--lat-ease);
+}
+
+.lat-segmented.fill {
+  display: flex;
+}
+
+.lat-segmented.fill button {
+  height: 24px;
+  flex: 1;
+}
+
+.lat-segmented button:hover:not(:disabled) {
+  color: var(--lat-fg);
+}
+
+.lat-segmented button.on {
+  background: var(--lat-bg-raised);
+  box-shadow: 0 0 0 1px var(--lat-hairline-strong);
+  color: var(--lat-fg);
+}
+
+.lat-segmented button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.lat-chip {
+  height: 20px;
+  padding: 0 var(--lat-space-4);
+  border: 1px solid var(--lat-hairline-strong);
+  border-radius: var(--lat-radius-pill);
+  background: transparent;
+  color: var(--lat-fg-dim);
+  font: inherit;
+  font-size: var(--lat-meta-size);
+  cursor: pointer;
+}
+
+.lat-chip:hover {
+  color: var(--lat-fg);
+}
+
+.lat-chip.on {
+  border-color: var(--lat-accent-line);
+  background: var(--lat-accent-soft);
+  color: var(--lat-fg);
+}
+
+.lat-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--vscode-textLink-foreground, var(--lat-accent-strong));
+  font: inherit;
+  font-size: var(--lat-meta-size);
+  cursor: pointer;
+}
+
+.lat-link:hover {
+  text-decoration: underline;
 }

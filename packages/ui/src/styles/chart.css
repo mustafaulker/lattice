@@ -1,0 +1,311 @@
+.lat-chart,
+.lat-spark,
+.lat-segments,
+.lat-stat {
+  --lat-series: var(--lat-series-1);
+}
+
+:is(.lat-chart, .lat-segments) .s1 {
+  --lat-series: var(--lat-series-1);
+}
+:is(.lat-chart, .lat-segments) .s2 {
+  --lat-series: var(--lat-series-2);
+}
+:is(.lat-chart, .lat-segments) .s3 {
+  --lat-series: var(--lat-series-3);
+}
+:is(.lat-chart, .lat-segments) .s4 {
+  --lat-series: var(--lat-series-4);
+}
+:is(.lat-chart, .lat-segments) .s5 {
+  --lat-series: var(--lat-series-5);
+}
+:is(.lat-chart, .lat-segments) .s6 {
+  --lat-series: var(--lat-series-6);
+}
+:is(.lat-chart, .lat-segments) .s7 {
+  --lat-series: var(--lat-series-7);
+}
+:is(.lat-chart, .lat-segments) .s8 {
+  --lat-series: var(--lat-series-8);
+}
+
+.lat-chart {
+  min-width: 0;
+}
+
+.lat-chart-plot {
+  position: relative;
+}
+
+.lat-chart svg {
+  display: block;
+  border-radius: var(--lat-radius-sm);
+  outline-offset: -1px;
+}
+
+.lat-chart .grid {
+  stroke: var(--lat-hairline);
+}
+
+.lat-chart .axis {
+  stroke: var(--lat-scale-8);
+}
+
+.lat-chart .tick {
+  fill: var(--lat-fg-dim);
+  font-family: var(--lat-font);
+  font-size: var(--lat-meta-size);
+  font-variant-numeric: tabular-nums;
+}
+
+.lat-chart .band {
+  fill: color-mix(in srgb, var(--lat-fg) 5%, transparent);
+}
+
+.lat-chart .crosshair {
+  stroke: var(--lat-scale-8);
+}
+
+.lat-chart .bar {
+  fill: var(--lat-series);
+}
+
+.lat-chart .line,
+.lat-spark .line {
+  fill: none;
+  stroke: var(--lat-series);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.lat-chart .area,
+.lat-spark .area {
+  fill: var(--lat-series);
+  opacity: 0.12;
+}
+
+.lat-chart .area.piled {
+  opacity: 0.28;
+}
+
+.lat-chart .dot {
+  fill: var(--lat-series);
+  stroke: var(--lat-bg);
+  stroke-width: 2;
+}
+
+/* The plot opens from the left once; new data does not replay it. */
+.lat-chart-reveal {
+  transform-origin: left;
+  animation: lat-chart-reveal var(--lat-slow) var(--lat-ease-out);
+}
+
+@keyframes lat-chart-reveal {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.lat-chart-tip {
+  position: absolute;
+  top: 8px;
+  z-index: 3;
+  min-width: 120px;
+  max-width: 280px;
+  padding: var(--lat-space-3) var(--lat-space-4);
+  border: 1px solid var(--lat-hairline-strong);
+  border-radius: var(--lat-radius-sm);
+  background: var(--lat-overlay);
+  box-shadow: var(--lat-shadow-2);
+  font-size: var(--lat-meta-size);
+  pointer-events: none;
+  transform: translateX(12px);
+}
+
+.lat-chart-tip.before {
+  transform: translateX(calc(-100% - 12px));
+}
+
+.lat-chart-tip .title {
+  margin-bottom: var(--lat-space-1);
+  overflow: hidden;
+  color: var(--lat-fg-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lat-chart-tip .row {
+  display: flex;
+  align-items: center;
+  gap: var(--lat-space-3);
+  line-height: 1.6;
+}
+
+.lat-chart-tip .row.total {
+  margin-top: var(--lat-space-1);
+  border-top: 1px solid var(--lat-hairline);
+}
+
+.lat-chart-tip .key {
+  width: 10px;
+  height: 2px;
+  flex: none;
+  border-radius: 1px;
+  background: var(--lat-series);
+}
+
+.lat-chart-tip .total .key {
+  background: transparent;
+}
+
+.lat-chart-tip strong {
+  color: var(--lat-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.lat-chart-tip .name {
+  overflow: hidden;
+  color: var(--lat-fg-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lat-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lat-space-2) var(--lat-space-5);
+  padding-bottom: var(--lat-space-4);
+  color: var(--lat-fg-dim);
+  font-size: var(--lat-meta-size);
+}
+
+.lat-chart-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lat-space-3);
+}
+
+.lat-chart-legend .key,
+.lat-segments .key {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--lat-series);
+}
+
+.lat-chart-legend .key.line {
+  height: 2px;
+}
+
+.lat-segments .bar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+}
+
+.lat-segments .bar span {
+  min-width: 3px;
+  flex-basis: 0;
+  border-radius: 1px;
+  background: var(--lat-series);
+  transition: flex-grow var(--lat-slow) var(--lat-ease-out);
+}
+
+.lat-segments .bar span:first-child {
+  border-radius: 3px 1px 1px 3px;
+}
+
+.lat-segments .bar span:last-child {
+  border-radius: 1px 3px 3px 1px;
+}
+
+.lat-segments .legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lat-space-1);
+  margin: var(--lat-space-3) calc(var(--lat-space-3) * -1) 0;
+}
+
+.lat-segments .legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--lat-space-2);
+  padding: 1px var(--lat-space-3);
+  border: 0;
+  border-radius: var(--lat-radius-pill);
+  background: transparent;
+  color: var(--lat-fg-dim);
+  font: inherit;
+  font-size: var(--lat-meta-size);
+}
+
+.lat-segments .legend button:not(:disabled) {
+  cursor: pointer;
+}
+
+.lat-segments .legend button:not(:disabled):hover {
+  background: var(--lat-bg-hover);
+  color: var(--lat-fg);
+}
+
+.lat-segments .legend button.on {
+  background: var(--lat-accent-soft);
+  color: var(--lat-fg);
+}
+
+.lat-segments .count {
+  color: var(--lat-fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.lat-stat {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 130px;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--lat-space-4) var(--lat-space-5);
+  border: 1px solid var(--lat-hairline);
+  border-radius: var(--lat-radius);
+  background: var(--lat-surface-1);
+}
+
+.lat-stat .label,
+.lat-stat .hint {
+  overflow: hidden;
+  color: var(--lat-fg-dim);
+  font-size: var(--lat-meta-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lat-stat .hint {
+  color: var(--lat-fg-faint);
+}
+
+.lat-stat .value {
+  color: var(--lat-fg);
+  font-size: calc(var(--lat-display-size) * 1.3);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.lat-stat.warning {
+  border-color: color-mix(in srgb, var(--lat-yellow) 45%, transparent);
+}
+
+.lat-stat.critical {
+  border-color: color-mix(in srgb, var(--lat-red) 55%, transparent);
+}
+
+.lat-stat .lat-spark {
+  margin-top: var(--lat-space-2);
+}
+
+body.vscode-high-contrast .lat-chart .area,
+body.vscode-high-contrast-light .lat-chart .area {
+  opacity: 0.3;
+}

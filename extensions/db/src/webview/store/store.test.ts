@@ -116,7 +116,7 @@ describe('pending row changes', () => {
     store().setCell(id, 'row:["1"]', 'name', null);
     store().deleteRow(id, 'row:["2"]');
     answer('submitEdits', () => ({ updated: 1, inserted: 0, deleted: 1 }));
-    await store().submitEdits(id);
+    await store().submitEdits(id, true);
     expect(last('submitEdits').edits).toEqual([
       { kind: 'delete', rowId: '["2"]' },
       { kind: 'update', rowId: '["1"]', changes: { name: null }, original: { name: 'ada' } },
@@ -128,13 +128,13 @@ describe('pending row changes', () => {
     await start();
     const id = await openUsers();
     store().deleteRow(id, 'row:["2"]');
-    answer('submitEdits', () => ({ cancelled: true }));
     await store().submitEdits(id);
-    expect(table(id).deletes).toEqual(['["2"]']);
+    expect(store().reviewing).toBe(id);
+    store().closeReview();
     answer('submitEdits', () => {
       throw new Error('constraint');
     });
-    await store().submitEdits(id);
+    await store().submitEdits(id, true);
     expect(table(id).deletes).toEqual(['["2"]']);
   });
 

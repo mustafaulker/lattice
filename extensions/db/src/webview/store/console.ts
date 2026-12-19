@@ -1,7 +1,7 @@
-import type { QueryResponse, QueryResult } from '@lattice/protocol';
+import type { QueryResponse, QueryResult, SqlDialect } from '@lattice/protocol';
 import { DB_METHODS, returnsRows, splitSqlStatements, stripLeadingComments } from '@lattice/protocol';
 import { bridge, errorDetail } from '@lattice/ui/core';
-import { findTab, newId, openTab, patchTab, type Slice } from './core';
+import { dialectOf, findTab, newId, openTab, patchTab, type Slice } from './core';
 
 type Keys =
   | 'openConsole'
@@ -12,6 +12,7 @@ type Keys =
   | 'commitConsole'
   | 'rollbackConsole'
   | 'setResultIndex'
+  | 'setChart'
   | 'fetchMore';
 
 export const consoleSlice: Slice<Keys> = (set, get) => {
@@ -38,6 +39,7 @@ export const consoleSlice: Slice<Keys> = (set, get) => {
         results: [],
         resultIndex: 0,
         runId: 0,
+        chart: null,
         running: false,
       });
     },
@@ -63,7 +65,7 @@ export const consoleSlice: Slice<Keys> = (set, get) => {
         if (!(await get().connect(tab.connectionId))) return;
         const response = await bridge.request<QueryResponse>(DB_METHODS.execute, {
           ...session(id),
-          sql: explain ? explainScript(text) : text,
+          sql: explain ? explainScript(text, dialectOf(get, tab.connectionId)) : text,
           mode: findTab(get, id, 'console')?.mode ?? tab.mode,
           maxRows: get().config.maxRows,
         });
@@ -71,6 +73,7 @@ export const consoleSlice: Slice<Keys> = (set, get) => {
           results: response.results,
           resultIndex: 0,
           runId: current.runId + 1,
+          chart: sameColumns(current.results[0], response.results[0]) ? current.chart : null,
           error: response.error,
           transactionOpen: response.transactionOpen,
         }));
@@ -119,7 +122,11 @@ export const consoleSlice: Slice<Keys> = (set, get) => {
     },
 
     setResultIndex(id, index) {
-      patchTab(set, id, 'console', { resultIndex: index });
+      patchTab(set, id, 'console', { resultIndex: index, chart: null });
+    },
+
+    setChart(id, chart) {
+      patchTab(set, id, 'console', { chart });
     },
 
     async fetchMore(id) {
@@ -156,12 +163,18 @@ export const consoleSlice: Slice<Keys> = (set, get) => {
   };
 };
 
+function sameColumns(a?: QueryResult, b?: QueryResult): boolean {
+  const names = (result?: QueryResult) => JSON.stringify(result?.columns.map((column) => column.name));
+  return names(a) === names(b);
+}
+
 /** Puts EXPLAIN in front of every statement; one that has it already stays as it is. */
-export function explainScript(sql: string): string {
+export function explainScript(sql: string, dialect: SqlDialect): string {
   return (
-    splitSqlStatements(sql)
+    splitSqlStatements(sql, dialect)
       .map(({ text }) => {
-        if (/^explain\b/i.test(stripLeadingComments(text))) return text;
+        if (/^explain\b/i.test(stripLeadingComments(text, dialect))) return text;
+        if (dialect === 'sqlite') return `explain query plan\n${text}`;
         // ANALYZE executes the statement, so only queries get it.
         return `explain (${returnsRows(text) ? 'analyze, buffers, ' : ''}format text)\n${text}`;
       })

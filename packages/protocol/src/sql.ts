@@ -208,6 +208,30 @@ function isCommentOnly(text: string, dialect: SqlDialect): boolean {
   return stripLeadingComments(text, dialect) === '';
 }
 
+/** Puts the values in place of `$1` or `?`, to show a statement; never to run one. */
+export function inlineParameters(sql: string, params: (string | null)[]): string {
+  let result = '';
+  let next = 0;
+  for (let index = 0; index < sql.length;) {
+    const quoted = skipQuoted(sql, index, 'sqlite');
+    if (quoted > index) {
+      result += sql.slice(index, quoted);
+      index = quoted;
+      continue;
+    }
+    const marker = /^(?:\$(\d+)|\?(\d*))/.exec(sql.slice(index, index + 8));
+    if (!marker) {
+      result += sql[index++];
+      continue;
+    }
+    const number = marker[1] || marker[2];
+    const value = params[number ? Number(number) - 1 : next++] ?? null;
+    result += value === null ? 'NULL' : `'${value.replace(/'/g, "''")}'`;
+    index += marker[0].length;
+  }
+  return result;
+}
+
 /** INSERT statements for a result set; identifiers are quoted, values literal. */
 export function insertStatements(
   columns: { name: string; dataType?: string }[],

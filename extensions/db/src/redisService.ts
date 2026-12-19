@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
 import { WatchError, createClient, type RedisClientType } from '@redis/client';
 import type {
   ConnectionProfile,
@@ -13,7 +14,7 @@ import type {
   RedisValue,
   RedisValueData,
 } from '@lattice/protocol';
-import type { DbService } from './services';
+import { readCertificate, type DbService } from './services';
 
 const MAX_STRING = 100_000;
 const MAX_COLLECTION = 1000;
@@ -78,7 +79,7 @@ export class RedisService implements DbService {
         host: this.profile.host,
         port: this.profile.port,
         connectTimeout: this.profile.connectTimeoutMs ?? 10_000,
-        tls: (this.profile.ssl && this.profile.ssl !== 'disable' ? true : undefined) as never,
+        ...tlsOptions(this.profile),
         // node-redis retries the first connect forever by default, which left
         // the window spinning on an unreachable server. A throwaway client gives
         // up immediately; the window's own client retries briefly, then errors.
@@ -611,6 +612,19 @@ function noteState(console: ConsoleClient, name: string, argv: string[], reply: 
     console.multi = undefined;
     if (name === 'RESET') console.db = 0;
   }
+}
+
+/** As with PostgreSQL, only `verify-full` checks the server; a CA file adds a check of its issuer. */
+function tlsOptions({ ssl, sslCaPath, host }: ConnectionProfile): object {
+  if (!ssl || ssl === 'disable') return {};
+  const servername = isIP(host) ? undefined : host;
+  if (ssl !== 'verify-full' && !sslCaPath) return { tls: true, servername, rejectUnauthorized: false };
+  return {
+    tls: true,
+    servername,
+    ca: readCertificate(sslCaPath),
+    ...(ssl !== 'verify-full' && { checkServerIdentity: () => undefined }),
+  };
 }
 
 /** Ends a connection, but does not wait long for a server that no longer answers. */

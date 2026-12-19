@@ -17,6 +17,8 @@ type Keys =
   | 'revertRow'
   | 'revertEdits'
   | 'submitEdits'
+  | 'reviewing'
+  | 'closeReview'
   | 'lookupValues';
 
 const NO_CHANGES = { edits: {}, inserts: [], deletes: [] };
@@ -82,6 +84,8 @@ export const tableSlice: Slice<Keys> = (set, get) => {
   };
 
   return {
+    reviewing: null,
+
     openTable(connectionId, schema, table, filters) {
       const suffix = filters?.map(({ column, value }) => `${column}=${value}`).join(', ');
       openTab(set, get, {
@@ -180,7 +184,11 @@ export const tableSlice: Slice<Keys> = (set, get) => {
       patchTab(set, id, 'table', (tab) => (isLocked(tab) ? {} : NO_CHANGES));
     },
 
-    async submitEdits(id) {
+    closeReview() {
+      set({ reviewing: null });
+    },
+
+    async submitEdits(id, reviewed = false) {
       const tab = findTab(get, id, 'table');
       const request = tab && editRequest(tab);
       if (!tab || !request || tab.saving) return;
@@ -188,11 +196,15 @@ export const tableSlice: Slice<Keys> = (set, get) => {
         get().toast('warning', 'There are no changes to submit.');
         return;
       }
+      if (get().config.confirmWrites && !reviewed) {
+        set({ reviewing: id });
+        return;
+      }
       patchTab(set, id, 'table', { saving: true });
       try {
         const result = await bridge.request<EditResult>(DB_METHODS.submitEdits, request);
-        if (result.cancelled) return;
         patchTab(set, id, 'table', NO_CHANGES);
+        set({ reviewing: null });
         const { inserted, updated, deleted } = result;
         get().toast(
           'success',

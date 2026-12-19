@@ -1,7 +1,10 @@
-import { lazy, Suspense, useEffect } from 'react';
-import type { ConnectionGroup, DbConfig, DbInitPayload } from '@lattice/protocol';
-import { DB_METHODS } from '@lattice/protocol';
+import { lazy, Suspense, useEffect, type CSSProperties } from 'react';
+import type { ConnectionGroup, ConnectionProfile, DbConfig, DbInitPayload, DbKind } from '@lattice/protocol';
+import { DB_KIND_LIST, DB_KINDS, DB_METHODS } from '@lattice/protocol';
 import {
+  Button,
+  EmptyState,
+  errorDetail,
   Icon,
   Tabs,
   ToastStack,
@@ -14,6 +17,9 @@ import { useDb, type DbTab } from './store';
 import { ConnectionSidebar, currentRedisDatabase } from './ConnectionSidebar';
 import { ConnectionDialog } from './ConnectionDialog';
 import { GroupDialog } from './GroupDialog';
+import { ImportDialog } from './ImportDialog';
+import { KindIcon } from './KindIcon';
+import { ReviewDialog } from './ReviewDialog';
 
 import { TableDataView } from './TableDataView';
 import { RedisView } from './RedisView';
@@ -25,6 +31,7 @@ import { ActivityView } from './ActivityView';
 import { syncSession } from './store/session';
 import { unsavedWork } from './store/tabs';
 import './db.css';
+import './views.css';
 
 // The SQL console and DDL viewer drag in CodeMirror and the diagram its layout
 // code; all load only when their tab is opened, so the shell paints first.
@@ -38,10 +45,10 @@ const TAB_ICONS: Record<DbTab['kind'], IconName> = {
   table: 'table',
   ddl: 'code',
   history: 'history',
-  erd: 'layers',
+  erd: 'schema',
   search: 'search',
-  activity: 'layers',
-  redis: 'layers',
+  activity: 'activity',
+  redis: 'key',
   'redis-console': 'terminal',
 };
 
@@ -49,16 +56,16 @@ export function App() {
   const initialized = useDb((state) => state.initialized);
   const activeId = useDb((state) => state.activeId);
   const connections = useDb((state) => state.connections);
-  const activeState = useDb((state) => (state.activeId ? state.states[state.activeId] : undefined));
+  const live = useDb((state) => (state.activeId ? state.states[state.activeId] : undefined));
   const loadingId = useDb((state) => state.loadingId);
   const tabs = useDb((state) => state.tabs);
   const activeTabId = useDb((state) => state.activeTabId);
-  const dialog = useDb((state) => state.dialog);
   const toasts = useDb((state) => state.toasts);
   const redisDatabase = useDb(currentRedisDatabase);
   const version = useDb((state) => state.version);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
-  const profile = connections.find((item) => item.profile.id === activeId)?.profile;
+  const summary = connections.find((item) => item.profile.id === activeId);
+  const profile = summary?.profile;
 
   useTabShortcuts({
     tabs: () => useDb.getState().tabs.map((tab) => ({ id: tab.id, closable: true })),
@@ -69,6 +76,14 @@ export function App() {
   });
 
   useEffect(() => syncSession(useDb), []);
+
+  useEffect(() => {
+    // A failure nobody handled must still be visible.
+    const onRejection = (event: PromiseRejectionEvent) =>
+      useDb.getState().toast('error', 'Something went wrong.', errorDetail(event.reason));
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => window.removeEventListener('unhandledrejection', onRejection);
+  }, []);
 
   useEffect(() => {
     const off = bridge.onEvent((event) => {
@@ -82,6 +97,7 @@ export function App() {
         store.applyConfig(config);
         applyUiConfig(config.ui);
       } else if (event.event === 'db/newConnection') store.openDialog();
+      else if (event.event === 'db/import') void store.openImport();
       else if (event.event === 'db/refresh') void store.refreshConnections();
       else if (event.event === 'db/workspace')
         store.setWorkspace((event.payload as string | null) ?? undefined);
@@ -117,104 +133,35 @@ export function App() {
     <div className="lat-app db-app">
       <div className="db-layout">
         <ConnectionSidebar />
-        <section className="db-main">
+        <section
+          className="db-main"
+          style={profile?.color ? ({ '--db-tint': profile.color } as CSSProperties) : undefined}
+        >
           <div className="db-toolbar">
             <button
               type="button"
-              className={`lat-pill db-connection-pill ${activeState?.connected ? 'connected' : ''}`}
-              title={profile ? `${profile.host}:${profile.port}` : 'No connection selected'}
-              onClick={() =>
-                useDb
-                  .getState()
-                  .openDialog(profile, connections.find((item) => item.profile.id === activeId)?.hasPassword)
-              }
+              className={`lat-pill db-connection-pill ${live?.connected ? 'connected' : ''}`}
+              title={profile ? 'Edit this connection' : 'Add a connection'}
+              onClick={() => useDb.getState().openDialog(profile, summary?.hasPassword)}
             >
-              <Icon name={profile?.kind === 'redis' ? 'layers' : 'database'} size={13} />
-              <span>{profile?.name ?? 'No connection'}</span>
-              {profile && (
-                <span className="sub">
-                  {profile.kind === 'redis' ? `db${redisDatabase}` : profile.database}
-                </span>
-              )}
-              <Icon name="chevron-down" size={11} />
+              {profile ? <KindIcon kind={profile.kind} size={13} /> : <Icon name="plus" size={13} />}
+              <span>{profile?.name ?? 'New connection'}</span>
+              {profile && <span className="sub">{place(profile, redisDatabase)}</span>}
             </button>
-            {activeId && activeState?.connected && (
-              <>
-                <div className="divider" />
-                {profile?.kind === 'postgres' ? (
-                  <button
-                    type="button"
-                    className="lat-btn"
-                    title="Open a new SQL console"
-                    onClick={() => useDb.getState().openConsole()}
-                  >
-                    <Icon name="plus" size={13} /> Console
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="lat-btn"
-                      title="Browse and edit Redis keys"
-                      onClick={() => void useDb.getState().openRedis(activeId)}
-                    >
-                      <Icon name="layers" size={13} /> Keys
-                    </button>
-                    <button
-                      type="button"
-                      className="lat-btn"
-                      title="Open a Redis command console"
-                      onClick={() => useDb.getState().openRedisConsole(activeId, redisDatabase)}
-                    >
-                      <Icon name="terminal" size={13} /> Console
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="lat-btn"
-                  title="Browse recent queries"
-                  onClick={() => useDb.getState().openHistory(activeId)}
-                >
-                  <Icon name="history" size={13} /> History
-                </button>
-                {profile?.kind === 'postgres' && (
-                  <>
-                    <button
-                      type="button"
-                      className="lat-btn"
-                      title="Draw the schema and its foreign keys"
-                      onClick={() => useDb.getState().openErd(activeId)}
-                    >
-                      <Icon name="layers" size={13} /> Diagram
-                    </button>
-                    <button
-                      type="button"
-                      className="lat-btn"
-                      title="Search every table for a value"
-                      onClick={() => useDb.getState().openSearch(activeId)}
-                    >
-                      <Icon name="search" size={13} /> Search
-                    </button>
-                    <button
-                      type="button"
-                      className="lat-btn"
-                      title="See running queries and cancel them"
-                      onClick={() => useDb.getState().openActivity(activeId)}
-                    >
-                      <Icon name="layers" size={13} /> Activity
-                    </button>
-                    <button
-                      type="button"
-                      className="lat-btn"
-                      title="Reload the catalog"
-                      onClick={() => void useDb.getState().refreshCatalog(activeId)}
-                    >
-                      <Icon name="refresh" size={13} /> Refresh
-                    </button>
-                  </>
-                )}
-              </>
+            {profile?.readOnly && (
+              <span className="db-readonly" title="This connection blocks every change">
+                <Icon name="lock" size={11} /> Read-only
+              </span>
+            )}
+            {profile && live?.connected && <Actions profile={profile} redisDatabase={redisDatabase} />}
+            {profile && !live?.connected && loadingId !== profile.id && (
+              <button
+                type="button"
+                className="lat-btn"
+                onClick={() => void useDb.getState().selectConnection(profile.id)}
+              >
+                <Icon name="zap" size={13} /> Connect
+              </button>
             )}
             <span className="grow" />
             {loadingId && (
@@ -223,14 +170,8 @@ export function App() {
               </span>
             )}
             <span className="db-toolbar-meta">
-              {activeState?.serverVersion && (
-                <span className="db-version" title={activeState.serverVersion}>
-                  {activeState.serverVersion.split(' ').slice(0, 2).join(' ')}
-                </span>
-              )}
-              {activeState?.serverVersion && version && (
-                <span className="db-meta-divider" aria-hidden="true" />
-              )}
+              {live?.serverVersion && <span className="db-version">{live.serverVersion}</span>}
+              {live?.serverVersion && version && <span className="db-meta-divider" aria-hidden="true" />}
               {version && (
                 <span className="lat-version" title={`Lattice Database ${version}`}>
                   <span className="label">Lattice</span>
@@ -257,7 +198,7 @@ export function App() {
               activeId={activeTabId}
               onSelect={(id) => useDb.getState().activateTab(id)}
               onClose={(id) => useDb.getState().closeTab(id)}
-              showPlus={profile?.kind === 'postgres' && !!activeId}
+              showPlus={!!profile && !!DB_KINDS[profile.kind].dialect}
               onPlus={() => useDb.getState().openConsole()}
             />
           ) : (
@@ -278,27 +219,32 @@ export function App() {
             ) : !activeId ? (
               <Welcome hasConnections={connections.length > 0} />
             ) : (
-              <div className="lat-empty">
-                <div className="title">No tab open</div>
-                <button
-                  type="button"
-                  className="lat-btn primary"
-                  title="Open a console tab"
-                  onClick={() =>
-                    profile?.kind === 'redis'
-                      ? useDb.getState().openRedisConsole(activeId)
-                      : useDb.getState().openConsole()
-                  }
-                >
-                  Open a new tab
-                </button>
-              </div>
+              <EmptyState
+                icon="terminal"
+                title="No tab open"
+                hint="Pick a table in the explorer, or start with a console."
+                action={
+                  <Button
+                    variant="primary"
+                    icon="plus"
+                    onClick={() =>
+                      profile?.kind === 'redis'
+                        ? void useDb.getState().openRedis(activeId)
+                        : useDb.getState().openConsole()
+                    }
+                  >
+                    {profile?.kind === 'redis' ? 'Browse keys' : 'New console'}
+                  </Button>
+                }
+              />
             )}
           </div>
         </section>
       </div>
-      {dialog && <ConnectionDialog />}
+      <ConnectionDialog />
       <GroupDialog />
+      <ImportDialog />
+      <ReviewDialog />
       <ToastStack toasts={toasts} onDismiss={useDb.getState().dismissToast} />
     </div>
   );
@@ -329,27 +275,112 @@ function TabContent({ tab }: { tab: DbTab }) {
   }
 }
 
+/** What the active connection can do besides its explorer. */
+function Actions({ profile, redisDatabase }: { profile: ConnectionProfile; redisDatabase: number }) {
+  const { id, kind } = profile;
+  const store = useDb.getState;
+  const { family, dialect, activity } = DB_KINDS[kind];
+  return (
+    <>
+      <div className="divider" />
+      {family === 'keys' && (
+        <>
+          <Button icon="key" title="Browse and edit keys" onClick={() => void store().openRedis(id)}>
+            Keys
+          </Button>
+          <Button
+            icon="terminal"
+            title="Run Redis commands"
+            onClick={() => store().openRedisConsole(id, redisDatabase)}
+          >
+            Console
+          </Button>
+        </>
+      )}
+      {dialect && (
+        <>
+          <Button
+            icon="terminal"
+            title="Write and run SQL"
+            onClick={() => store().openConsole(undefined, id)}
+          >
+            Console
+          </Button>
+          <Button icon="history" title="Statements you ran before" onClick={() => store().openHistory(id)}>
+            History
+          </Button>
+        </>
+      )}
+      {family === 'sql' && (
+        <>
+          <Button icon="schema" title="Tables and how they are linked" onClick={() => store().openErd(id)}>
+            Diagram
+          </Button>
+          <Button icon="search" title="Find a value in every table" onClick={() => store().openSearch(id)}>
+            Search
+          </Button>
+        </>
+      )}
+      {activity && (
+        <Button icon="activity" title="What the server is doing now" onClick={() => store().openActivity(id)}>
+          Activity
+        </Button>
+      )}
+    </>
+  );
+}
+
+function place({ kind, database, file }: ConnectionProfile, redisDatabase: number): string {
+  if (kind === 'redis') return `db${redisDatabase}`;
+  return kind === 'sqlite' ? (file?.split(/[\\/]/).pop() ?? '') : (database ?? '');
+}
+
 function Welcome({ hasConnections }: { hasConnections: boolean }) {
+  const store = useDb.getState;
   return (
     <div className="db-welcome">
-      <Icon name="database" size={34} />
-      <h2>Lattice Database</h2>
+      <h2>{hasConnections ? 'Pick a connection' : 'Connect your first database'}</h2>
       <p>
         {hasConnections
-          ? 'Select a connection in the sidebar to open its catalog.'
-          : 'Add a PostgreSQL or Redis connection to start browsing your data.'}
+          ? 'Your connections are on the left. You can also add another one.'
+          : 'Browse tables and keys, run queries and edit rows without leaving the editor.'}
       </p>
-      <button type="button" className="lat-btn primary" onClick={() => useDb.getState().openDialog()}>
-        <Icon name="plus" size={13} /> New Connection
-      </button>
+      <div className="db-welcome-cards">
+        {DB_KIND_LIST.map((kind, index) => (
+          <button
+            type="button"
+            key={kind}
+            className="db-welcome-card"
+            data-kind={kind}
+            style={{ animationDelay: `${index * 40}ms` }}
+            onClick={() => store().newConnection(kind)}
+          >
+            <KindIcon kind={kind} size={22} />
+            <strong>{DB_KINDS[kind].label}</strong>
+            <span>{KIND_HINTS[kind]}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className="db-welcome-card import"
+          style={{ animationDelay: `${DB_KIND_LIST.length * 40}ms` }}
+          onClick={() => void store().openImport()}
+        >
+          <Icon name="import" size={22} />
+          <strong>Import</strong>
+          <span>From pgAdmin, DataGrip, RedisInsight and others</span>
+        </button>
+      </div>
       <div className="db-welcome-hint">
-        <span>
-          <Icon name="key" size={12} /> Passwords are stored in the OS keychain via SecretStorage.
-        </span>
-        <span>
-          <Icon name="lock" size={12} /> Queries run on your machine; nothing is sent to a third party.
-        </span>
+        <Icon name="lock" size={12} /> Passwords stay in the system keychain, and queries go straight to your
+        server.
       </div>
     </div>
   );
 }
+
+const KIND_HINTS: Record<DbKind, string> = {
+  postgres: 'A server, local or remote',
+  sqlite: 'A file on this computer',
+  redis: 'Keys, values and expiry',
+};

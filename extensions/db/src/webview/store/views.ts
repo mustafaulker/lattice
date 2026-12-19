@@ -1,7 +1,11 @@
 import type { DbActivityResult, DbSearchResult, QueryHistoryEntry, SavedQuery } from '@lattice/protocol';
 import { DB_METHODS } from '@lattice/protocol';
 import { bridge, errorDetail } from '@lattice/ui/core';
+import { sample } from './activity';
 import { findTab, Latest, openTab, patchTab, type Slice } from './core';
+
+/** Four minutes at one reading every four seconds. */
+const MAX_SAMPLES = 60;
 
 type Keys =
   | 'saved'
@@ -169,6 +173,7 @@ export const viewSlice: Slice<Keys> = (set, get) => {
         title: 'Activity',
         connectionId,
         result: null,
+        history: [],
         loading: false,
         autoRefresh: true,
       });
@@ -183,9 +188,13 @@ export const viewSlice: Slice<Keys> = (set, get) => {
       try {
         const result = await bridge.request<DbActivityResult>(DB_METHODS.activity, {
           connectionId: tab.connectionId,
-          includeIdle: false,
+          includeIdle: true,
         });
-        patchTab(set, id, 'activity', { result, error: undefined });
+        patchTab(set, id, 'activity', ({ history }) => ({
+          result,
+          history: [...history, sample(result.sessions, result.ownApplication)].slice(-MAX_SAMPLES),
+          error: undefined,
+        }));
       } catch (error) {
         patchTab(set, id, 'activity', { error: errorDetail(error) });
       } finally {

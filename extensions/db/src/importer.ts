@@ -1,25 +1,26 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promises as fs, type Dirent } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 import { promisify } from 'node:util';
 import * as vscode from 'vscode';
-import type { ConnectionScope } from '@lattice/protocol';
+import type { ConnectionScope, ImportResultSummary, ImportSource } from '@lattice/protocol';
 import { ConnectionStore } from './connectionStore';
 import {
-  candidateLabel,
-  dedupeCandidates,
   describeTarget,
   extractArdmConnections,
   extractHostObjects,
+  fileName,
+  fromAddresses,
   fromArdmConnections,
   fromDataSourcesXml,
   fromPgAdminRows,
   fromPgAdminServersJson,
   fromProfilesJson,
   fromRedisInstances,
-  fromRedisUris,
   parsePgpass,
+  profileKey,
   withPgpass,
   type ImportCandidate,
   type ImportResult,
@@ -28,18 +29,6 @@ import {
 } from './importSources';
 
 const execFileAsync = promisify(execFile);
-
-type SourceId = 'pgadmin' | 'jetbrains' | 'ardm' | 'resp' | 'redisinsight' | 'redisuri' | 'json';
-
-const SOURCES: { id: SourceId; label: string; description: string }[] = [
-  { id: 'pgadmin', label: 'pgAdmin 4', description: 'PostgreSQL' },
-  { id: 'jetbrains', label: 'JetBrains IDEs (PyCharm, DataGrip)', description: 'PostgreSQL, Redis' },
-  { id: 'ardm', label: 'Another Redis Desktop Manager', description: 'Redis' },
-  { id: 'resp', label: 'RESP.app / Redis Desktop Manager', description: 'Redis' },
-  { id: 'redisinsight', label: 'RedisInsight', description: 'Redis' },
-  { id: 'redisuri', label: 'redis:// connection strings…', description: 'Redis' },
-  { id: 'json', label: 'JSON file…', description: 'PostgreSQL, Redis' },
-];
 
 /** Directories a project scan never needs to enter. */
 const SKIP_DIRS = new Set([
@@ -64,77 +53,149 @@ from server s
 left join servergroup sg on sg.id = s.servergroup_id
 order by s.name;`;
 
+/** Where connections may come from; a client that is not installed gives null. */
+const CLIENTS: { label: string; read: () => Promise<ImportResult | null> }[] = [
+  { label: 'pgAdmin 4', read: readPgAdmin },
+  { label: 'JetBrains IDEs', read: readJetBrains },
+  { label: 'Another Redis Desktop Manager', read: readArdm },
+  { label: 'RESP.app', read: () => readRedisClient(respPaths()) },
+  { label: 'RedisInsight', read: () => readRedisClient(redisInsightPaths()) },
+];
+
 /**
- * Copy connection profiles out of another client. Every source is read-only:
- * the files belong to that client and stay untouched; only this window's
- * storage gains profiles.
+ * Copies connections out of other clients. Their files are only read, and passwords never leave the
+ * host: the window gets a key for every connection it may pick.
  */
-export async function importConnections(store: ConnectionStore, onImported: () => void): Promise<void> {
-  const availability = await detectSources();
-  const picked = await vscode.window.showQuickPick(
-    SOURCES.map((source) => ({
-      label: source.label,
-      description: source.description,
-      detail: availability[source.id],
-      iconPath: new vscode.ThemeIcon(SOURCE_ICONS[source.id]),
-      source,
-    })),
-    {
+export class Importer {
+  private readonly found = new Map<string, ImportCandidate>();
+
+  constructor(private readonly store: ConnectionStore) {}
+
+  /** Looks through every client on this computer. */
+  async scan(): Promise<ImportSource[]> {
+    this.found.clear();
+    const results = await Promise.all(
+      CLIENTS.map(async ({ label, read }) => {
+        try {
+          return { label, result: await read() };
+        } catch (error) {
+          return { label, result: { candidates: [], skipped: [{ name: label, reason: messageOf(error) }] } };
+        }
+      }),
+    );
+    return results.flatMap(({ label, result }) => (result ? this.describe(label, result) : []));
+  }
+
+  /** Reads files the user picks; null when they pick none. */
+  async files(): Promise<ImportSource[] | null> {
+    const picked = await vscode.window.showOpenDialog({
       title: 'Import connections',
-      placeHolder: 'Pick the client to copy connections from',
-      matchOnDescription: true,
-    },
-  );
-  if (!picked) return;
-
-  const scope = await pickScope();
-  if (!scope) return;
-
-  let read: ImportResult;
-  try {
-    read = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `Reading ${picked.label} connections…` },
-      () => readSource(picked.source.id),
-    );
-  } catch (error) {
-    void vscode.window.showErrorMessage(
-      `Lattice Database: could not read ${picked.label} connections. ${messageOf(error)}`,
-    );
-    return;
-  }
-
-  const { accepted, duplicates } = dedupeCandidates(read.candidates, store.list());
-  if (accepted.length === 0) {
-    void vscode.window.showInformationMessage(describeEmpty(read, duplicates.length));
-    return;
-  }
-
-  const chosen = await pickCandidates(accepted);
-  if (!chosen?.length) return;
-
-  const failures: string[] = [];
-  let imported = 0;
-  let withoutPassword = 0;
-  for (const candidate of chosen) {
-    try {
-      await store.save({
-        profile: { ...candidate.profile, id: '', createdAt: 0, updatedAt: 0, scope },
-        password: candidate.password,
-      });
-      imported += 1;
-      if (!candidate.password) withoutPassword += 1;
-    } catch (error) {
-      failures.push(`${candidate.profile.name}: ${messageOf(error)}`);
+      canSelectMany: true,
+      openLabel: 'Read',
+      filters: {
+        'Exports and databases': ['json', 'xml', 'txt', 'env', 'yml', 'yaml', 'db', 'sqlite', 'sqlite3'],
+        'All files': ['*'],
+      },
+    });
+    if (!picked?.length) return null;
+    const sources: ImportSource[] = [];
+    for (const { fsPath } of picked) {
+      const result = await readPicked(fsPath).catch((error: unknown): ImportResult => ({
+        candidates: [],
+        skipped: [{ name: fileName(fsPath), reason: messageOf(error) }],
+      }));
+      sources.push(...this.describe(fileName(fsPath), result));
     }
+    return sources;
   }
 
-  if (imported > 0) {
-    // The candidates carry legacy group names; make them real groups before the
-    // window hears about the new profiles and redraws its sidebar.
-    await store.syncGroups();
-    onImported();
+  text(text: string): ImportSource[] {
+    return this.describe('Pasted text', readText(text));
   }
-  report({ imported, withoutPassword, duplicates: duplicates.length, skipped: read.skipped, failures });
+
+  async apply(keys: string[], scope: ConnectionScope): Promise<ImportResultSummary> {
+    const failed: ImportResultSummary['failed'] = [];
+    let imported = 0;
+    let withoutPassword = 0;
+    for (const key of keys) {
+      const candidate = this.found.get(key);
+      if (!candidate) continue;
+      const { profile, password } = candidate;
+      try {
+        await this.store.save({
+          profile: { ...profile, id: '', createdAt: 0, updatedAt: 0, scope },
+          password,
+        });
+        this.found.delete(key);
+        imported += 1;
+        if (!password && profile.kind !== 'sqlite') withoutPassword += 1;
+      } catch (error) {
+        failed.push({ name: profile.name, reason: messageOf(error) });
+      }
+    }
+    // The candidates carry group names; make them real groups.
+    const connections = await this.store.summaries();
+    return { imported, withoutPassword, failed, connections, groups: this.store.listGroups() };
+  }
+
+  private describe(label: string, { candidates, skipped }: ImportResult): ImportSource[] {
+    const saved = new Set(this.store.list().map(profileKey));
+    const listed = new Set([...this.found.values()].map(({ profile }) => profileKey(profile)));
+    const entries = candidates.flatMap((candidate) => {
+      const { profile, password } = candidate;
+      const identity = profileKey(profile);
+      // Several projects often hold the same data source.
+      if (listed.has(identity)) return [];
+      listed.add(identity);
+      const key = randomUUID();
+      this.found.set(key, candidate);
+      return {
+        key,
+        name: profile.name,
+        kind: profile.kind,
+        target: describeTarget(profile),
+        hasPassword: !!password,
+        exists: saved.has(identity),
+      };
+    });
+    return entries.length + skipped.length > 0 ? [{ label, entries, skipped }] : [];
+  }
+}
+
+/** A file the user picked: the export of a client, a list of addresses, or a database itself. */
+async function readPicked(path: string): Promise<ImportResult> {
+  const head = Buffer.alloc(16);
+  const file = await fs.open(path);
+  try {
+    await file.read(head, 0, 16, 0);
+  } finally {
+    await file.close();
+  }
+  if (!head.toString('latin1').startsWith('SQLite format 3')) {
+    const content = await fs.readFile(path, 'utf8');
+    if (extname(path).toLowerCase() !== '.xml') return readText(content);
+    const local = await readFile(join(path, '..', 'dataSources.local.xml'));
+    return fromDataSourcesXml(content, shorten(path), local, await readPgpass());
+  }
+  if (fileName(path) === 'pgadmin4.db') return readPgAdminDatabase(path);
+  const profile = { kind: 'sqlite', name: fileName(path), host: '', port: 0, file: path } as const;
+  return { candidates: [{ origin: path, profile }], skipped: [] };
+}
+
+/** Recognizes the JSON of every client by its content, and otherwise looks for addresses. */
+function readText(content: string): ImportResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return fromAddresses(content);
+  }
+  if (!parsed || typeof parsed !== 'object') return { candidates: [], skipped: [] };
+  if ('Servers' in parsed) return fromPgAdminServersJson(content);
+  const profiles = fromProfilesJson(content);
+  if (profiles.candidates.length > 0) return profiles;
+  const redis = fromRedisInstances(content);
+  return redis.candidates.length > 0 ? redis : fromAddresses(content);
 }
 
 /** The password file of psql and the other PostgreSQL tools. */
@@ -144,350 +205,70 @@ async function readPgpass(): Promise<PgpassEntry[]> {
     (process.platform === 'win32' && process.env.APPDATA
       ? join(process.env.APPDATA, 'postgresql', 'pgpass.conf')
       : join(homedir(), '.pgpass'));
-  return parsePgpass(await readText(path));
+  return parsePgpass(await readFile(path));
 }
 
-/** Where this client's own files sit, for a QuickPick hint. */
-async function detectSources(): Promise<Record<SourceId, string>> {
-  const [pgAdmin, jetbrains, ardm, resp, redisinsight] = await Promise.all([
-    firstExisting(pgAdminPaths()),
-    firstExisting(jetBrainsPaths()),
-    firstExisting(ardmPaths()),
-    firstExisting(respPaths()),
-    firstExisting(redisInsightPaths()),
-  ]);
-  return {
-    pgadmin: pgAdmin ? shorten(pgAdmin) : 'not found',
-    jetbrains: jetbrains ? shorten(jetbrains) : 'no project found',
-    ardm: ardm ? shorten(ardm) : 'not found',
-    resp: resp ? shorten(resp) : 'not found',
-    redisinsight: redisinsight ? shorten(redisinsight) : 'not found',
-    redisuri: 'paste or pick a .txt / .env file',
-    json: 'any file with a profiles list',
-  };
-}
-
-async function readSource(source: SourceId): Promise<ImportResult> {
-  switch (source) {
-    case 'pgadmin':
-      return readPgAdmin();
-    case 'jetbrains':
-      return readJetBrains();
-    case 'ardm':
-      return readArdm();
-    case 'resp':
-      return readResp();
-    case 'redisinsight':
-      return readRedisInsight();
-    case 'redisuri':
-      return readRedisUris();
-    default:
-      return readJsonFile();
-  }
-}
-
-async function readPgAdmin(): Promise<ImportResult> {
-  let result: ImportResult | undefined;
+async function readPgAdmin(): Promise<ImportResult | null> {
   const database = await firstExisting(pgAdminPaths());
-  if (database) {
-    try {
-      result = await readPgAdminDatabase(database);
-    } catch {
-      // The SQLite file may be locked or `sqlite3` may be missing; the exported
-      // servers.json holds the same servers and is the documented fallback.
-    }
-  }
-  if (!result) {
-    const file = await pickFile('Select pgAdmin servers.json (File → Import/Export Servers)', 'json');
-    if (!file) return { candidates: [], skipped: [] };
-    result = file.endsWith('.json')
-      ? fromPgAdminServersJson(await fs.readFile(file, 'utf8'))
-      : await readPgAdminDatabase(file);
-  }
-  const entries = await readPgpass();
-  return { ...result, candidates: withPgpass(result.candidates, entries) };
+  if (!database) return null;
+  const { candidates, skipped } = await readPgAdminDatabase(database);
+  return { candidates: withPgpass(candidates, await readPgpass()), skipped };
 }
 
 async function readPgAdminDatabase(path: string): Promise<ImportResult> {
-  const { stdout } = await execFileAsync('sqlite3', ['-readonly', '-json', path, PGADMIN_SQL], {
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  const rows = stdout.trim() ? (JSON.parse(stdout) as PgAdminRow[]) : [];
-  return fromPgAdminRows(rows);
+  return fromPgAdminRows(await queryPgAdmin(path));
 }
 
-async function readJetBrains(): Promise<ImportResult> {
-  let files = await findDataSourcesFiles(jetBrainsRoots());
-  if (files.length === 0) {
-    files = await pickFiles('Select a .idea/dataSources.xml', 'xml');
-    if (files.length === 0) return { candidates: [], skipped: [] };
+async function queryPgAdmin(path: string): Promise<PgAdminRow[]> {
+  const sqlite = await import('node:sqlite').catch(() => null);
+  if (sqlite) {
+    const database = new sqlite.DatabaseSync(path, { readOnly: true });
+    try {
+      return database.prepare(PGADMIN_SQL).all() as unknown as PgAdminRow[];
+    } finally {
+      database.close();
+    }
   }
+  try {
+    const { stdout } = await execFileAsync('sqlite3', ['-readonly', '-json', path, PGADMIN_SQL], {
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    return stdout.trim() ? (JSON.parse(stdout) as PgAdminRow[]) : [];
+  } catch {
+    throw new Error('cannot be read here; export the servers from pgAdmin and pick that file');
+  }
+}
+
+async function readJetBrains(): Promise<ImportResult | null> {
+  const files = await findDataSourcesFiles(jetBrainsRoots());
+  if (files.length === 0) return null;
   const result: ImportResult = { candidates: [], skipped: [] };
   const entries = await readPgpass();
   for (const file of files) {
-    const text = await readText(file);
-    if (!text) continue;
     // The login name sits next to it, in the machine-local half of the pair.
-    const local = await readText(join(file, '..', 'dataSources.local.xml'));
-    try {
-      const parsed = fromDataSourcesXml(text, shorten(file), local, entries);
-      result.candidates.push(...parsed.candidates);
-      result.skipped.push(...parsed.skipped);
-    } catch {
-      result.skipped.push({ name: shorten(file), reason: 'could not be parsed' });
-    }
+    const local = await readFile(join(file, '..', 'dataSources.local.xml'));
+    const parsed = fromDataSourcesXml(await readFile(file), shorten(file), local, entries);
+    result.candidates.push(...parsed.candidates);
+    result.skipped.push(...parsed.skipped);
   }
   return result;
 }
 
-async function readArdm(): Promise<ImportResult> {
+async function readArdm(): Promise<ImportResult | null> {
   const root = await firstExisting(ardmPaths());
-  if (root) {
-    const dump = await readLeveldb(root);
-    const connections = extractArdmConnections(dump);
-    if (connections) return fromArdmConnections(connections);
+  const connections = root && extractArdmConnections(await readLeveldb(root));
+  return connections ? fromArdmConnections(connections) : null;
+}
+
+/** Clients that keep their servers in a JSON file or in the storage of a web view. */
+async function readRedisClient(paths: string[]): Promise<ImportResult | null> {
+  for (const path of paths) {
+    const result = path.endsWith('.json')
+      ? fromRedisInstances((await readFile(path)) || '[]')
+      : fromRedisInstances(JSON.stringify(extractHostObjects(await readLeveldb(path))));
+    if (result.candidates.length > 0) return result;
   }
-  // A copy of the `connections` value is a small JSON object, so a hand-made
-  // export is read as a profiles file when the LevelDB store cannot be opened.
-  const file = await pickFile('Select an Another Redis Desktop Manager connections file', 'json');
-  if (!file) return { candidates: [], skipped: [] };
-  const text = await fs.readFile(file, 'utf8');
-  const connections = extractArdmConnections(text);
-  return connections ? fromArdmConnections(connections) : fromProfilesJson(text);
-}
-
-async function readResp(): Promise<ImportResult> {
-  for (const path of respPaths()) {
-    if (path.endsWith('.json')) {
-      const text = await readText(path);
-      if (text) {
-        try {
-          return fromRedisInstances(text);
-        } catch {
-          continue;
-        }
-      }
-      continue;
-    }
-    const instances = await readRedisDump(path);
-    if (instances.length > 0)
-      return { candidates: fromRedisInstances(JSON.stringify(instances)).candidates, skipped: [] };
-  }
-  const file = await pickFile('Select a RESP.app / RDM connections file', 'json');
-  if (!file) return { candidates: [], skipped: [] };
-  return fromRedisInstances(await fs.readFile(file, 'utf8'));
-}
-
-async function readRedisInsight(): Promise<ImportResult> {
-  for (const root of redisInsightPaths()) {
-    const instances = await readRedisDump(root);
-    if (instances.length > 0) {
-      return { candidates: fromRedisInstances(JSON.stringify(instances)).candidates, skipped: [] };
-    }
-  }
-  const file = await pickFile('Select a RedisInsight export', 'json');
-  if (!file) return { candidates: [], skipped: [] };
-  return fromRedisInstances(await fs.readFile(file, 'utf8'));
-}
-
-async function readRedisUris(): Promise<ImportResult> {
-  const pasted = await vscode.window.showInputBox({
-    title: 'Redis connection strings',
-    prompt: 'Paste redis:// or rediss:// URLs, separated by spaces or commas. Leave empty to pick a file.',
-    ignoreFocusOut: true,
-    placeHolder: 'redis://user:secret@host:6379/0 rediss://cache.example.com:6380',
-  });
-  if (pasted && pasted.trim()) return fromRedisUris(pasted);
-  const file = await pickFile('Select a file with Redis connection strings', 'txt');
-  if (!file) return { candidates: [], skipped: [] };
-  return fromRedisUris(await fs.readFile(file, 'utf8'));
-}
-
-/** Walks a LevelDB directory (or a JSON file) for objects that carry host + port. */
-async function readRedisDump(path: string): Promise<Record<string, unknown>[]> {
-  const filename = path.split('/').pop() ?? '';
-  if (filename.endsWith('.json')) {
-    const text = await readText(path);
-    if (!text) return [];
-    try {
-      const parsed = fromRedisInstances(text);
-      return parsed.candidates.map((candidate) => ({
-        host: candidate.profile.host,
-        port: candidate.profile.port,
-        name: candidate.profile.name,
-        auth: candidate.password,
-        db: candidate.profile.redisDatabase,
-      }));
-    } catch {
-      return [];
-    }
-  }
-  const dump = await readLeveldb(path);
-  return dump ? extractHostObjects(dump) : [];
-}
-
-async function readJsonFile(): Promise<ImportResult> {
-  const file = await pickFile('Select a profiles JSON file', 'json');
-  if (!file) return { candidates: [], skipped: [] };
-  return fromProfilesJson(await fs.readFile(file, 'utf8'));
-}
-
-async function pickScope(): Promise<ConnectionScope | undefined> {
-  const name = vscode.workspace.workspaceFolders?.[0]?.name;
-  const items: { label: string; description: string; iconPath: vscode.ThemeIcon; scope: ConnectionScope }[] =
-    [
-      {
-        label: 'All projects',
-        description: 'Every window shows these connections',
-        iconPath: new vscode.ThemeIcon('globe'),
-        scope: 'global',
-      },
-    ];
-  if (name) {
-    items.push({
-      label: 'This project',
-      description: `${name} only`,
-      iconPath: new vscode.ThemeIcon('folder'),
-      scope: 'workspace',
-    });
-  }
-  const picked = await vscode.window.showQuickPick(items, {
-    title: 'Import connections',
-    placeHolder: 'Where should the imported connections live?',
-  });
-  return picked?.scope;
-}
-
-const SOURCE_ICONS: Record<SourceId, string> = {
-  pgadmin: 'database',
-  jetbrains: 'symbol-namespace',
-  ardm: 'layers',
-  resp: 'layers',
-  redisinsight: 'layers',
-  redisuri: 'link',
-  json: 'json',
-};
-
-interface CandidateItem extends vscode.QuickPickItem {
-  candidate?: ImportCandidate;
-}
-
-/**
- * The pick list groups the profiles by the file they came from, names duplicates
- * by their project, and offers select-all / local-only / none as toolbar buttons
- * (a long list would otherwise start unchecked or all-checked).
- */
-async function pickCandidates(accepted: ImportCandidate[]): Promise<ImportCandidate[] | undefined> {
-  const origins = new Set(accepted.map((candidate) => candidate.origin));
-  const grouped = origins.size > 1;
-  const nameCount = new Map<string, number>();
-  for (const candidate of accepted) {
-    nameCount.set(candidate.profile.name, (nameCount.get(candidate.profile.name) ?? 0) + 1);
-  }
-
-  const items: CandidateItem[] = [];
-  let origin = '';
-  for (const candidate of accepted) {
-    if (grouped && candidate.origin !== origin) {
-      origin = candidate.origin;
-      items.push({ label: origin, kind: vscode.QuickPickItemKind.Separator });
-    }
-    const ambiguous = (nameCount.get(candidate.profile.name) ?? 0) > 1;
-    items.push({
-      label: candidateLabel(candidate.profile.name, candidate.origin, ambiguous),
-      description: describeTarget(candidate.profile),
-      detail: candidate.password ? 'password found' : 'no saved password',
-      iconPath: new vscode.ThemeIcon(candidate.profile.kind === 'redis' ? 'layers' : 'database'),
-      candidate,
-    });
-  }
-
-  let mode: 'local' | 'all' | 'none' = accepted.length <= 25 ? 'all' : 'local';
-  for (;;) {
-    const picker = vscode.window.createQuickPick<CandidateItem>();
-    picker.title = 'Import connections';
-    picker.canSelectMany = true;
-    picker.matchOnDescription = true;
-    picker.matchOnDetail = true;
-    picker.items = items.map((item) => ({
-      ...item,
-      picked: item.candidate !== undefined && pick(item, mode),
-    }));
-    picker.placeholder = `${accepted.length} connection${accepted.length === 1 ? '' : 's'} found — ${countPicked(mode, accepted)} selected`;
-    const buttons: vscode.QuickInputButton[] = [
-      { iconPath: new vscode.ThemeIcon('home'), tooltip: 'Select local hosts only' },
-      { iconPath: new vscode.ThemeIcon('check-all'), tooltip: 'Select all' },
-      { iconPath: new vscode.ThemeIcon('clear-all'), tooltip: 'Select none' },
-    ];
-    picker.buttons = buttons;
-
-    const next = await new Promise<'local' | 'all' | 'none' | CandidateItem[] | undefined>((resolve) => {
-      picker.onDidTriggerButton((button) => {
-        const index = buttons.indexOf(button);
-        resolve(index === 0 ? 'local' : index === 1 ? 'all' : 'none');
-        picker.hide();
-      });
-      picker.onDidAccept(() => {
-        resolve([...picker.selectedItems].filter((item) => item.candidate));
-        picker.hide();
-      });
-      picker.onDidHide(() => resolve(undefined));
-      picker.show();
-    });
-    picker.dispose();
-
-    if (Array.isArray(next)) return next.map((item) => item.candidate!);
-    if (next === undefined) return undefined;
-    mode = next;
-  }
-}
-
-function pick(item: CandidateItem, mode: 'local' | 'all' | 'none'): boolean {
-  if (!item.candidate) return false;
-  if (mode === 'all') return true;
-  if (mode === 'none') return false;
-  return isLocalHost(item.candidate.profile.host);
-}
-
-function countPicked(mode: 'local' | 'all' | 'none', accepted: ImportCandidate[]): number {
-  if (mode === 'all') return accepted.length;
-  if (mode === 'none') return 0;
-  return accepted.filter((candidate) => isLocalHost(candidate.profile.host)).length;
-}
-
-function isLocalHost(host: string): boolean {
-  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0';
-}
-
-function describeEmpty(read: ImportResult, duplicates: number): string {
-  if (duplicates > 0) return 'Every connection from that client is already in this window.';
-  const reasons = [...new Set(read.skipped.map((item) => item.reason))];
-  if (reasons.length > 0) return `No usable connection found (${reasons.join(', ')}).`;
-  return 'No connection found in that client.';
-}
-
-function report(summary: {
-  imported: number;
-  withoutPassword: number;
-  duplicates: number;
-  skipped: ImportResult['skipped'];
-  failures: string[];
-}): void {
-  const parts = [`Imported ${summary.imported} connection${summary.imported === 1 ? '' : 's'}.`];
-  if (summary.duplicates > 0) parts.push(`${summary.duplicates} already existed.`);
-  if (summary.skipped.length > 0) {
-    const reasons = [...new Set(summary.skipped.map((item) => item.reason))];
-    parts.push(`${summary.skipped.length} skipped (${reasons.join(', ')}).`);
-  }
-  if (summary.withoutPassword > 0) {
-    parts.push(`${summary.withoutPassword} without a saved password — add it in the connection dialog.`);
-  }
-  const text = parts.join(' ');
-  if (summary.failures.length > 0) {
-    void vscode.window.showWarningMessage(`${text} ${summary.failures[0]}`);
-    return;
-  }
-  void vscode.window.showInformationMessage(text);
+  return null;
 }
 
 function pgAdminPaths(): string[] {
@@ -545,10 +326,6 @@ function jetBrainsRoots(): string[] {
   return [...roots, ...names.map((name) => join(homedir(), name))];
 }
 
-function jetBrainsPaths(): string[] {
-  return jetBrainsRoots().filter((root) => root.startsWith(homedir()));
-}
-
 async function firstExisting(paths: string[]): Promise<string | undefined> {
   for (const path of paths) {
     try {
@@ -561,7 +338,7 @@ async function firstExisting(paths: string[]): Promise<string | undefined> {
   return undefined;
 }
 
-async function readText(path: string): Promise<string> {
+async function readFile(path: string): Promise<string> {
   try {
     return await fs.readFile(path, 'utf8');
   } catch {
@@ -617,22 +394,7 @@ async function readLeveldb(dir: string): Promise<string> {
   return chunks.join('\n');
 }
 
-async function pickFile(title: string, extension: string): Promise<string | undefined> {
-  const [file] = await pickFiles(title, extension);
-  return file;
-}
-
-async function pickFiles(title: string, extension: string): Promise<string[]> {
-  const picked = await vscode.window.showOpenDialog({
-    title,
-    canSelectMany: true,
-    openLabel: 'Import',
-    filters: { [extension.toUpperCase()]: [extension], 'All files': ['*'] },
-  });
-  return (picked ?? []).map((uri) => uri.fsPath);
-}
-
-/** Path with the home directory elided, for QuickPick descriptions. */
+/** Path with the home directory elided. */
 function shorten(path: string): string {
   const home = homedir();
   return path.startsWith(home) ? `~${path.slice(home.length)}` : path;

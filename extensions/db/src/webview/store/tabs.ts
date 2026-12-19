@@ -107,6 +107,7 @@ export function fromSavedTab(saved: SavedTab): DbTab | null {
         results: [],
         resultIndex: 0,
         runId: 0,
+        chart: null,
         running: false,
       };
     case 'table':

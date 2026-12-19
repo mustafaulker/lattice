@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type {
   ConnectionProfile,
   DbActivityParams,
@@ -85,6 +86,16 @@ export class ScriptError extends Error {
     super(`Statement ${results.length + 1} of ${total} failed: ${message ?? String(cause)}`, { cause });
     this.detail = detail;
     this.hint = hint;
+  }
+}
+
+/** The CA file of a profile, with an error the user can act on. */
+export function readCertificate(path: string | undefined): Buffer | undefined {
+  if (!path) return undefined;
+  try {
+    return readFileSync(path);
+  } catch {
+    throw new Error(`Could not read the CA certificate at ${path}.`);
   }
 }
 

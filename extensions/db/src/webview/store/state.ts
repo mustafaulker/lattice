@@ -7,6 +7,7 @@ import type {
   DbCatalog,
   DbConfig,
   DbInitPayload,
+  DbKind,
   RedisDatabaseInfo,
   RedisEdit,
   SavedQuery,
@@ -14,7 +15,8 @@ import type {
   TableFilter,
 } from '@lattice/protocol';
 import type { ToastItem } from '@lattice/ui/core';
-import type { ConnectionDialogState, DbTab, GroupDialogState, TableOrder } from './types';
+import type { ChartConfig } from '../chartData';
+import type { ConnectionDialogState, DbTab, GroupDialogState, ImportState, TableOrder } from './types';
 
 export interface DbUiState {
   initialized: boolean;
@@ -52,12 +54,23 @@ export interface DbUiState {
   refreshCatalog(id: string): Promise<void>;
   refreshRedisDatabases(id: string): Promise<void>;
   openDialog(profile?: ConnectionProfile, hasPassword?: boolean): void;
-  newConnectionInGroup(groupId: string): void;
+  newConnection(kind?: DbKind, groupId?: string): void;
   /** Closes the form; asks first when it holds changes. */
   closeDialog(): Promise<void>;
   setDialog(partial: Partial<ConnectionDialogState>): void;
   testDialog(): Promise<void>;
+  forgetPassword(id: string): Promise<void>;
   saveDialog(connect: boolean): Promise<void>;
+
+  /** The import window, while it is open. */
+  importing: ImportState | null;
+  openImport(): Promise<void>;
+  closeImport(): void;
+  /** Resolves to whether anything was found. */
+  readImport(from: 'files' | 'text', text?: string): Promise<boolean>;
+  toggleImport(selected: string[]): void;
+  setImportScope(scope: ConnectionScope): void;
+  applyImport(): Promise<void>;
 
   groups: ConnectionGroup[];
   groupDialog: GroupDialogState | null;
@@ -93,6 +106,7 @@ export interface DbUiState {
   commitConsole(id: string): Promise<void>;
   rollbackConsole(id: string): Promise<void>;
   setResultIndex(id: string, index: number): void;
+  setChart(id: string, chart: ChartConfig | null): void;
   fetchMore(id: string): Promise<void>;
 
   saved: SavedQuery[];
@@ -115,7 +129,11 @@ export interface DbUiState {
   deleteRow(id: string, key: string): void;
   revertRow(id: string, key: string): void;
   revertEdits(id: string): void;
-  submitEdits(id: string): Promise<void>;
+  /** Opens the review first when the settings ask for it, unless it has been `reviewed`. */
+  submitEdits(id: string, reviewed?: boolean): Promise<void>;
+  /** The table whose changes are being reviewed. */
+  reviewing: string | null;
+  closeReview(): void;
   lookupValues(id: string, ref: { schema: string; table: string; column: string }): Promise<string[]>;
 
   openDdl(connectionId: string, schema: string, table: string): Promise<void>;

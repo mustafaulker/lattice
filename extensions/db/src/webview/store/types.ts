@@ -2,8 +2,10 @@ import type {
   CellEdit,
   ConnectionGroupIcon,
   ConnectionProfile,
+  ConnectionScope,
   DbActivityResult,
   DbSearchResult,
+  ImportSource,
   QueryHistoryEntry,
   QueryResult,
   RedisKeyHit,
@@ -13,6 +15,8 @@ import type {
   TableFilter,
   TestConnectionResult,
 } from '@lattice/protocol';
+import type { ChartConfig } from '../chartData';
+import type { ActivitySample } from './activity';
 
 export interface ConsoleTab {
   kind: 'console';
@@ -26,6 +30,8 @@ export interface ConsoleTab {
   resultIndex: number;
   /** Counts the runs, so a new result does not inherit the sorting and filter of the last one. */
   runId: number;
+  /** Shows the result as a chart; kept while the next run returns the same columns. */
+  chart: ChartConfig | null;
   running: boolean;
   fetching?: boolean;
   /** A transaction waits for commit or rollback. */
@@ -97,6 +103,8 @@ export interface ActivityTab {
   title: string;
   connectionId: string;
   result: DbActivityResult | null;
+  /** Recent readings, oldest first. */
+  history: ActivitySample[];
   loading: boolean;
   autoRefresh: boolean;
   error?: string;
@@ -194,6 +202,14 @@ export interface ConnectionDialogState {
   editing: boolean;
   test?: TestConnectionResult;
   testing?: boolean;
+}
+
+export interface ImportState {
+  sources: ImportSource[];
+  /** Keys of the ticked connections. */
+  selected: string[];
+  loading: boolean;
+  scope: ConnectionScope;
 }
 
 export type TabKind = DbTab['kind'];

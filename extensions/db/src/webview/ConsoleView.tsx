@@ -19,6 +19,7 @@ import {
   type MenuEntry,
 } from '@lattice/ui';
 import { useCatalog, useDb, type ConsoleTab } from './store';
+import { dialectOf } from './store/core';
 import { ResultsGrid } from './ResultsGrid';
 
 const RUN_KEYS = formatShortcut('Mod+Enter');
@@ -26,6 +27,7 @@ const EXPLAIN_KEYS = formatShortcut('Mod+Shift+Enter');
 
 export function ConsoleView({ tab }: { tab: ConsoleTab }) {
   const catalog = useCatalog(tab.connectionId);
+  const dialect = dialectOf(useDb.getState, tab.connectionId);
   const editorRef = useRef<CodeEditorHandle>(null);
 
   const schema = useMemo<SQLNamespace>(() => {
@@ -55,7 +57,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
     const sql = editor.getValue();
     const chosen = editor.getSelection();
     if (chosen.trim()) return void useDb.getState().runConsole(tab.id, chosen, explain);
-    const statement = statementAtOffset(sql, editor.getCursor());
+    const statement = statementAtOffset(sql, editor.getCursor(), dialect);
     if (!statement) {
       // Empty console: let the store answer with its "write a statement" hint.
       return void useDb.getState().runConsole(tab.id, sql, explain);
@@ -83,7 +85,10 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
   const doFormat = () => {
     const sql = currentSql();
     try {
-      const formatted = formatSql(sql, { language: 'postgresql', keywordCase: 'upper' });
+      const formatted = formatSql(sql, {
+        language: dialect === 'sqlite' ? 'sqlite' : 'postgresql',
+        keywordCase: 'lower',
+      });
       editorRef.current?.replaceAll(formatted);
     } catch {
       useDb.getState().toast('warning', 'The formatter could not parse this SQL.');
@@ -260,6 +265,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
               value={tab.sql}
               onChange={(sql) => useDb.getState().setSql(tab.id, sql)}
               schema={schema}
+              dialect={dialect}
               defaultSchema={defaultSchema}
               onRun={run}
               onExplain={() => explain()}
@@ -297,6 +303,8 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
                   key={`${tab.runId}:${tab.resultIndex}`}
                   result={result}
                   fetching={tab.fetching}
+                  chart={tab.chart}
+                  onChart={(chart) => useDb.getState().setChart(tab.id, chart)}
                   onFetchMore={result.resultId ? () => void useDb.getState().fetchMore(tab.id) : undefined}
                   onExport={(format) => void exportResult(result, format)}
                   onCopy={(text) => void useDb.getState().copy(text)}

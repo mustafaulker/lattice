@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="down" gradientUnits="userSpaceOnUse" x1="0" y1="46" x2="0" y2="210"><stop stop-color="#86f5d6"/><stop offset="1" stop-color="#14b38d"/></linearGradient>
+<linearGradient id="across" gradientUnits="userSpaceOnUse" x1="46" y1="0" x2="210" y2="0"><stop stop-color="#93c8ff"/><stop offset="1" stop-color="#3877ff"/></linearGradient>
+<linearGradient id="tile" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#1b1e2a"/><stop offset="1" stop-color="#0d0f16"/></linearGradient>
+</defs>
+<rect width="256" height="256" rx="58" fill="url(#tile)"/>
+<rect x="1.5" y="1.5" width="253" height="253" rx="56.5" fill="none" stroke="#fff" stroke-opacity=".1" stroke-width="3"/>
+<clipPath id="v92"><rect x="0" y="0" width="256" height="141"/><rect x="0" y="187" width="256" height="69"/></clipPath><rect x="76" y="46" width="32" height="164" rx="16" fill="url(#down)" clip-path="url(#v92)"/><clipPath id="v164"><rect x="0" y="0" width="256" height="69"/><rect x="0" y="115" width="256" height="141"/></clipPath><rect x="148" y="46" width="32" height="164" rx="16" fill="url(#down)" clip-path="url(#v164)"/><clipPath id="h92"><rect x="0" y="0" width="69" height="256"/><rect x="115" y="0" width="141" height="256"/></clipPath><rect x="46" y="76" width="164" height="32" rx="16" fill="url(#across)" clip-path="url(#h92)"/><clipPath id="h164"><rect x="0" y="0" width="141" height="256"/><rect x="187" y="0" width="69" height="256"/></clipPath><rect x="46" y="148" width="164" height="32" rx="16" fill="url(#across)" clip-path="url(#h164)"/>
+
+</svg>

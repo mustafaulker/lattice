@@ -24,7 +24,8 @@ import { useCatalog, useDb, type TableTab } from './store';
 import { draftRowKey, loadedRowKey, pendingChanges, rowIdOf } from './store/rows';
 import { isLocked } from './store/table';
 import { CellEditor } from './CellEditor';
-import { columnWidth } from './ResultsGrid';
+import { ColumnPanel } from './ColumnPanel';
+import { cellTone, columnWidth } from './ResultsGrid';
 import { INSPECT_DELAY, ValueInspector, type InspectedValue } from './ValueInspector';
 
 /** The inline editor is `min(420px, 70vw)` wide in db.css; keep the two in step. */
@@ -110,7 +111,11 @@ export function TableDataView({ tab }: { tab: TableTab }) {
 
   // Escape dismisses the value panel, as it would a tooltip or a dialog, and
   // cancels a click that is still waiting to open it.
-  useEscapeKey(inspected !== null, closeInspect);
+  const [summary, setSummary] = useState<number | null>(null);
+  useEscapeKey(inspected !== null || summary !== null, () => {
+    closeInspect();
+    setSummary(null);
+  });
   const { ref: bodyRef, narrow } = useNarrowPanel();
   const catalog = useCatalog(tab.connectionId);
   const references = useMemo(() => {
@@ -387,6 +392,34 @@ export function TableDataView({ tab }: { tab: TableTab }) {
     });
   };
 
+  const columnMenu = (column: GridColumn): MenuEntry[] => {
+    const name = nameFromKey(column.key);
+    const index = indexFromKey(column.key);
+    const sortBy = (direction: 'asc' | 'desc') =>
+      void useDb.getState().changeTable(tab.id, { orderBy: [{ column: name, direction }], offset: 0 });
+    return [
+      { label: 'Sort Ascending', icon: 'arrow-up', disabled: locked, onSelect: () => sortBy('asc') },
+      { label: 'Sort Descending', icon: 'arrow-down', disabled: locked, onSelect: () => sortBy('desc') },
+      {
+        label: 'Original Order',
+        icon: 'discard',
+        disabled: locked || !tab.orderBy,
+        onSelect: () => void useDb.getState().changeTable(tab.id, { orderBy: undefined, offset: 0 }),
+      },
+      { separator: true },
+      {
+        label: 'Column Summary',
+        icon: 'summary',
+        onSelect: () => {
+          closeInspect();
+          setSummary(index);
+        },
+      },
+      { label: 'Copy Name', icon: 'copy', onSelect: () => void useDb.getState().copy(name) },
+      { label: 'Hide Column', icon: 'eye', onSelect: () => setHidden((all) => [...all, name]) },
+    ];
+  };
+
   const exportPage = async (format: 'csv' | 'json' | 'sql') => {
     try {
       const result = await bridge.request<{ ok: boolean }>(DB_METHODS.exportData, {
@@ -625,10 +658,12 @@ export function TableDataView({ tab }: { tab: TableTab }) {
             selectedIndex={selectedIndex}
             onSelect={(index) => useDb.getState().selectRow(tab.id, filtered[index]?.key ?? null)}
             onSort={(column) => void useDb.getState().sortTable(tab.id, nameFromKey(column.key))}
+            onColumnMenu={(column, position) => setMenu({ ...position, entries: columnMenu(column) })}
             onCellDoubleClick={(row, _index, column, event) =>
               beginEdit(row, nameFromKey(column.key), cellOf(event.target))
             }
             onCellClick={(row, _index, column, event) => {
+              setSummary(null);
               const name = nameFromKey(column.key);
               const type = dataTypeOf(name);
               const reference = references.get(name);
@@ -686,7 +721,7 @@ export function TableDataView({ tab }: { tab: TableTab }) {
               const reference = references.get(columnName);
               return (
                 <span
-                  className={`${display === null ? 'db-null' : ''} ${isEdited(row, columnName) ? 'db-cell-edited' : ''} ${
+                  className={`${display === null ? 'db-null' : cellTone(dataTypeOf(columnName), display)} ${isEdited(row, columnName) ? 'db-cell-edited' : ''} ${
                     reference ? 'db-fk' : ''
                   }`}
                   title={
@@ -711,6 +746,14 @@ export function TableDataView({ tab }: { tab: TableTab }) {
             relations={inspected.relations}
             onClose={closeInspect}
             onCopy={(text) => void useDb.getState().copy(text)}
+            placement={narrow ? 'bottom' : 'side'}
+          />
+        )}
+        {summary !== null && !inspected && (
+          <ColumnPanel
+            result={data}
+            index={summary}
+            onClose={() => setSummary(null)}
             placement={narrow ? 'bottom' : 'side'}
           />
         )}

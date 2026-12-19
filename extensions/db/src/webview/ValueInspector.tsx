@@ -1,4 +1,5 @@
 import { Icon, IconButton } from '@lattice/ui/core';
+import { formatJson } from './json';
 
 /** Delay before a click opens the panel, so it never lands under a double click. */
 export const INSPECT_DELAY = 200;
@@ -25,7 +26,7 @@ export function ValueInspector({
   /** `side` docks beside the grid; `bottom` stacks under it in a narrow panel. */
   placement?: 'side' | 'bottom';
 }) {
-  const text = value === null ? 'NULL' : pretty(value);
+  const text = value === null ? 'NULL' : (formatJson(value) ?? value);
   return (
     <aside className={`db-inspector ${placement}`} aria-label="Cell value">
       <div className="db-inspector-head">
@@ -34,7 +35,7 @@ export function ValueInspector({
         </span>
         {type && <span className="type">{type}</span>}
         <span className="grow" />
-        <IconButton icon="copy" label="Copy value" onClick={() => onCopy(text)} />
+        <IconButton icon="copy" label="Copy value" onClick={() => onCopy(value ?? 'NULL')} />
         <IconButton icon="close" label="Close" onClick={onClose} />
       </div>
       <pre className={`db-inspector-value ${value === null ? 'db-null' : ''}`}>{text}</pre>
@@ -51,14 +52,4 @@ export function ValueInspector({
       )}
     </aside>
   );
-}
-
-function pretty(value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return value;
-  try {
-    return JSON.stringify(JSON.parse(trimmed), null, 2);
-  } catch {
-    return value;
-  }
 }

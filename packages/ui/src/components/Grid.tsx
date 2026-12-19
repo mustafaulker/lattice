@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { uiMetrics } from '../config';
 import { Icon, type IconName } from './Icon';
@@ -59,6 +67,7 @@ export function Grid<T>({
   onCellClick,
   onCellDoubleClick,
   onSort,
+  onColumnMenu,
   resizable,
   onColumnResize,
   onColumnReset,
@@ -81,6 +90,8 @@ export function Grid<T>({
   onRowDoubleClick?: (row: T, index: number) => void;
   onCellClick?: (row: T, index: number, column: GridColumn, event: MouseEvent) => void;
   onSort?: (column: GridColumn) => void;
+  /** Opens a menu for a column, from its header button or a right click. */
+  onColumnMenu?: (column: GridColumn, position: { x: number; y: number }) => void;
   resizable?: boolean;
   onColumnResize?: (key: string, width: number) => void;
   /** Double click on a resizer; falls back to a fixed default width. */
@@ -123,6 +134,25 @@ export function Grid<T>({
     virtualizer.measure();
   }, [size, virtualizer]);
 
+  const moveSelection = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget || !onSelect || rows.length === 0) return;
+    const current = selectedIndex ?? -1;
+    const page = Math.max(1, Math.floor(event.currentTarget.clientHeight / size) - 2);
+    const target = {
+      ArrowDown: current + 1,
+      ArrowUp: current - 1,
+      PageDown: current + page,
+      PageUp: current - page,
+      Home: 0,
+      End: rows.length - 1,
+    }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    const index = Math.max(0, Math.min(rows.length - 1, target));
+    onSelect(index);
+    virtualizer.scrollToIndex(index);
+  };
+
   // The grid widens a column the user had narrowed whenever the content needs
   // more room and the grid still has space left, so a value is never cut short
   // for no reason.
@@ -135,7 +165,12 @@ export function Grid<T>({
   }, []);
 
   return (
-    <div className={`lat-grid-wrap ${className ?? ''}`} ref={scrollRef}>
+    <div
+      className={`lat-grid-wrap ${className ?? ''}`}
+      ref={scrollRef}
+      tabIndex={onSelect ? 0 : undefined}
+      onKeyDown={moveSelection}
+    >
       <div className="lat-grid" style={{ width: totalWidth, minWidth: '100%' }}>
         <div className="lat-grid-head" style={{ gridTemplateColumns: template, display: 'grid' }}>
           {showRowNumbers && <div className="rownum" />}
@@ -160,6 +195,14 @@ export function Grid<T>({
                     : undefined
               }
               onClick={onSort ? () => onSort(column) : undefined}
+              onContextMenu={
+                onColumnMenu
+                  ? (event) => {
+                      event.preventDefault();
+                      onColumnMenu(column, { x: event.clientX, y: event.clientY });
+                    }
+                  : undefined
+              }
               onKeyDown={
                 onSort
                   ? (event) => {
@@ -179,6 +222,21 @@ export function Grid<T>({
                 )}
               </span>
               {column.subLabel && <span className="sub">{column.subLabel}</span>}
+              {onColumnMenu && (
+                <button
+                  type="button"
+                  className="menu"
+                  aria-label="Column menu"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    const box = event.currentTarget.getBoundingClientRect();
+                    onColumnMenu(column, { x: box.left, y: box.bottom + 4 });
+                  }}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Icon name="chevron-down" size={10} />
+                </button>
+              )}
               {resizable && onColumnResize && (
                 <ColumnResizer
                   startWidth={widths[index] ?? column.width ?? COLUMN_WIDTH}

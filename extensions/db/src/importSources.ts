@@ -1,3 +1,4 @@
+import { DB_KINDS, isDbKind, parseAddress, parseSslMode } from '@lattice/protocol';
 import type { ConnectionProfile, DbKind, PgSslMode } from '@lattice/protocol';
 
 /** A profile found in another client, before the store assigns id and dates. */
@@ -30,17 +31,8 @@ export interface ImportResult {
   skipped: { name: string; reason: string }[];
 }
 
-const SSL_MODES: Record<string, PgSslMode> = {
-  disable: 'disable',
-  allow: 'disable',
-  prefer: 'prefer',
-  require: 'require',
-  'verify-ca': 'verify-full',
-  'verify-full': 'verify-full',
-};
-
 function sslMode(value: string | null | undefined): PgSslMode {
-  return SSL_MODES[(value ?? '').trim().toLowerCase()] ?? 'disable';
+  return parseSslMode(value) ?? 'disable';
 }
 
 function port(value: unknown, fallback: number): number {
@@ -225,11 +217,6 @@ function decodeXml(value: string): string {
     .replace(/&amp;/g, '&');
 }
 
-const JDBC_KINDS: { pattern: RegExp; kind: DbKind }[] = [
-  { pattern: /^jdbc:postgresql:/i, kind: 'postgres' },
-  { pattern: /^jdbc:redis:/i, kind: 'redis' },
-];
-
 interface LocalDataSource {
   uuid?: string;
   name?: string;
@@ -280,63 +267,38 @@ export function fromDataSourcesXml(
     const url = decodeXml(/<jdbc-url>([\s\S]*?)<\/jdbc-url>/.exec(body)?.[1] ?? '').trim();
     const driver = decodeXml(/<driver-ref>([\s\S]*?)<\/driver-ref>/.exec(body)?.[1] ?? '').trim();
     const label = name || url || 'JetBrains data source';
-    const kind = JDBC_KINDS.find((entry) => entry.pattern.test(url))?.kind;
     if (!url) continue;
-    if (!kind) {
-      result.skipped.push({ name: label, reason: `driver “${driver || 'unknown'}” is not supported` });
+    const address = parseAddress(url.replace('$PROJECT_DIR$', projectOf(file)));
+    if (!address) {
+      const reason = /^jdbc:(?:postgresql|redis|sqlite):/i.test(url)
+        ? 'has no server in its address'
+        : `uses ${driver || 'a driver'}, which is not supported`;
+      result.skipped.push({ name: label, reason });
       continue;
     }
-    // jdbc:postgresql://[user@]host:port/database[?key=value]
-    const rest = url.replace(/^jdbc:(postgresql|redis):\/\//i, '');
-    const [beforeQuery = '', query = ''] = rest.split('?');
-    const parameters = new Map(
-      query
-        .split('&')
-        .map((pair) => pair.split('='))
-        .filter((pair): pair is [string, string] => pair.length === 2)
-        .map(([key, value]) => [key.toLowerCase(), decodeURIComponent(value)]),
-    );
-    const [authority = '', ...pathParts] = beforeQuery.split('/');
-    const path = pathParts.join('/');
-    const atParts = authority.split('@');
-    const [userPart, hostAndPort = ''] = atParts.length > 1 ? atParts : ['', authority];
-    const [hostPart = '', portPart] = hostAndPort.split(',')[0]!.split(':');
-    const host = hostPart.trim();
-    if (!host) {
-      result.skipped.push({ name: label, reason: 'has no host' });
-      continue;
-    }
-    const isPostgres = kind === 'postgres';
-    // The URL wins; the local file covers the usual case where it carries none.
+    // The URL wins; the local file covers the usual case where it carries no user.
     const localEntry =
       localSources.find((entry) => uuid && entry.uuid === uuid) ??
       localSources.find((entry) => entry.name?.toLowerCase() === label.toLowerCase());
-    const user = text(userPart) ?? text(parameters.get('user')) ?? text(localEntry?.user);
+    const { password, ...profile } = address;
+    const user = address.user ?? text(localEntry?.user);
     result.candidates.push({
       origin: file ? `JetBrains (${file})` : 'JetBrains',
-      // The IDE reads `~/.pgpass` for these; do the same, and only for these.
       password:
-        localEntry?.authProvider === 'pgpass'
-          ? pgpassPassword(pgpass, {
-              host,
-              port: port(portPart, isPostgres ? 5432 : 6379),
-              database: isPostgres ? text(path) : undefined,
-              user,
-            })
-          : undefined,
-      profile: {
-        kind,
-        name: label,
-        host,
-        port: port(portPart, isPostgres ? 5432 : 6379),
-        database: isPostgres ? text(path) : undefined,
-        user,
-        redisDatabase: isPostgres ? undefined : Number.parseInt(path || '0', 10) || 0,
-        ssl: sslMode(parameters.get('sslmode')),
-      },
+        password ??
+        // The IDE reads `~/.pgpass` for these; do the same, and only for these.
+        (localEntry?.authProvider === 'pgpass'
+          ? pgpassPassword(pgpass, { ...address, database: address.database ?? undefined, user })
+          : undefined),
+      profile: { ...profile, user, name: label },
     });
   }
   return result;
+}
+
+/** The folder a `.idea/dataSources.xml` belongs to. */
+function projectOf(file = ''): string {
+  return file.replace(/[\\/]\.idea[\\/].*$/, '');
 }
 
 interface ArdmEntry {
@@ -383,7 +345,7 @@ export function fromArdmConnections(input: Record<string, ArdmEntry>): ImportRes
         port: port(entry.port, 6379),
         user: text(entry.username),
         redisDatabase: 0,
-        ssl: entry.sslOptions ? 'require' : 'disable',
+        ssl: entry.sslOptions ? 'verify-full' : 'disable',
         readOnly: entry.connectionReadOnly === true || undefined,
       },
     });
@@ -450,59 +412,34 @@ function readJsonObject(source: string, from: number): string | null {
   return null;
 }
 
-/**
- * `redis://user:pass@host:port/db` lines, the form documentation, docker-compose
- * files and every client's "copy connection string" use. `rediss://` means TLS.
- */
-export function fromRedisUris(input: string): ImportResult {
+/** Every address in a text, such as a list, a `.env` or a docker-compose file. */
+export function fromAddresses(input: string): ImportResult {
   const result: ImportResult = { candidates: [], skipped: [] };
   const seen = new Set<string>();
-  for (const raw of input.split(/[\s,]+/)) {
-    const line = raw.trim().replace(/^['"]|['"]$/g, '');
-    if (!line) continue;
-    let url: URL;
-    try {
-      url = new URL(line);
-    } catch {
-      result.skipped.push({ name: line.slice(0, 60), reason: 'is not a redis:// URL' });
+  for (const [match] of input.matchAll(
+    /\b(?:jdbc:)?(?:postgres(?:ql)?|rediss?|sqlite|file):[^\s"'`,;<>]+/gi,
+  )) {
+    if (seen.has(match)) continue;
+    seen.add(match);
+    const address = parseAddress(match);
+    if (!address) {
+      // The text may hold a password, so it is not repeated.
+      result.skipped.push({
+        name: match.replace(/:\/\/.*@/, '://…@').slice(0, 60),
+        reason: 'cannot be read',
+      });
       continue;
     }
-    if (url.protocol !== 'redis:' && url.protocol !== 'rediss:') {
-      result.skipped.push({ name: line.slice(0, 60), reason: 'is not a redis:// URL' });
-      continue;
-    }
-    const host = url.hostname;
-    if (!host) {
-      result.skipped.push({ name: line.slice(0, 60), reason: 'has no host' });
-      continue;
-    }
-    const parsedDatabase = Number.parseInt(url.pathname.replace(/^\//, ''), 10);
-    const redisDatabase = Number.isInteger(parsedDatabase) && parsedDatabase >= 0 ? parsedDatabase : 0;
-    const redisPort = portOf(url);
-    // Two users on one server hold different credentials, so they stay apart.
-    const key = `${url.username}@${host}:${redisPort}/${redisDatabase}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.candidates.push({
-      origin: 'Redis connection string',
-      password: url.password ? decodeURIComponent(url.password) : undefined,
-      profile: {
-        kind: 'redis',
-        name: url.host,
-        host,
-        port: redisPort,
-        user: url.username ? decodeURIComponent(url.username) : undefined,
-        redisDatabase,
-        ssl: url.protocol === 'rediss:' ? 'require' : 'disable',
-      },
-    });
+    const { password, ...profile } = address;
+    const name = address.file ? fileName(address.file) : (address.database ?? address.host);
+    result.candidates.push({ origin: 'Addresses', password, profile: { ...profile, name } });
   }
   return result;
 }
 
-function portOf(url: URL): number {
-  const parsed = Number(url.port);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : 6379;
+/** The last part of a path with either kind of separator. */
+export function fileName(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
 }
 
 /**
@@ -543,10 +480,7 @@ export function fromRedisInstances(input: string): ImportResult {
         port: port(item.port, 6379),
         user: text(item.username) ?? text(item.user),
         redisDatabase: Number.isInteger(db) && db >= 0 ? db : 0,
-        ssl:
-          item.tls === true || item.ssl === true
-            ? 'require'
-            : ((text(item.ssl) as PgSslMode | undefined) ?? 'disable'),
+        ssl: item.tls === true || item.ssl === true ? 'verify-full' : sslMode(text(item.ssl)),
       },
     });
   }
@@ -604,12 +538,12 @@ export function fromProfilesJson(input: string): ImportResult {
   const result: ImportResult = { candidates: [], skipped: [] };
   for (const value of list) {
     const item = (value ?? {}) as Record<string, unknown>;
-    const kind =
-      text(item.kind) === 'redis' ? 'redis' : text(item.kind) === 'postgres' ? 'postgres' : undefined;
-    const host = text(item.host);
-    const name = text(item.name) ?? host ?? 'Connection';
-    if (!kind || !host) {
-      result.skipped.push({ name, reason: !kind ? 'has no supported kind' : 'has no host' });
+    const kind = isDbKind(item.kind) ? item.kind : undefined;
+    const host = text(item.host) ?? '';
+    const file = text(item.file);
+    const name = text(item.name) ?? (host || 'Connection');
+    if (!kind || !(kind === 'sqlite' ? file : host)) {
+      result.skipped.push({ name, reason: kind ? 'has no host or file' : 'has no supported kind' });
       continue;
     }
     result.candidates.push({
@@ -619,8 +553,9 @@ export function fromProfilesJson(input: string): ImportResult {
         kind,
         name,
         host,
-        port: port(item.port, kind === 'postgres' ? 5432 : 6379),
-        database: kind === 'postgres' ? text(item.database) : undefined,
+        port: kind === 'sqlite' ? 0 : port(item.port, DB_KINDS[kind].port!),
+        file,
+        database: text(item.database),
         user: text(item.user),
         ssl: sslMode(text(item.ssl)),
         redisDatabase: kind === 'redis' ? Number(item.redisDatabase ?? 0) || 0 : undefined,
@@ -634,25 +569,12 @@ export function fromProfilesJson(input: string): ImportResult {
   return result;
 }
 
-/** `PostgreSQL · host:port/db · user` — the one-line target shown in pick lists. */
+/** Server and database, or the file, as one line. */
 export function describeTarget(profile: ImportCandidate['profile']): string {
-  const { kind, host, port, database, redisDatabase, user } = profile;
-  const target =
-    kind === 'postgres' ? `${host}:${port}/${database ?? ''}` : `${host}:${port} · db${redisDatabase ?? 0}`;
-  const label = kind === 'postgres' ? 'PostgreSQL' : 'Redis';
-  return user ? `${label} · ${target} · ${user}` : `${label} · ${target}`;
-}
-
-/** `JetBrains (~/…/acme-api/.idea/dataSources.xml)` → `acme-api`, else the origin itself. */
-export function originLabel(origin: string): string {
-  const file = /\(([^)]+)\)$/.exec(origin)?.[1];
-  if (!file) return origin;
-  return file.split('/.idea/')[0]?.split('/').pop() || origin;
-}
-
-/** A name shared by several targets gets its project appended, so they read apart. */
-export function candidateLabel(name: string, origin: string, ambiguous: boolean): string {
-  return ambiguous ? `${name} — ${originLabel(origin)}` : name;
+  const { kind, host, port, file, database, redisDatabase, user } = profile;
+  if (kind === 'sqlite') return file ?? '';
+  const target = `${host}:${port}/${kind === 'redis' ? (redisDatabase ?? 0) : (database ?? '')}`;
+  return user ? `${user}@${target}` : target;
 }
 
 /** Two profiles pointing at the same server and database are the same one. */
@@ -660,10 +582,12 @@ export function profileKey(profile: {
   kind: DbKind;
   host: string;
   port: number;
+  file?: string;
   database?: string;
   user?: string;
   redisDatabase?: number;
 }): string {
+  if (profile.kind === 'sqlite') return `sqlite|${profile.file ?? ''}`;
   // A Redis server keeps its databases inside one process, so the logical index
   // is the part that tells two connections apart.
   const database = profile.kind === 'redis' ? `db${profile.redisDatabase ?? 0}` : (profile.database ?? '');
@@ -674,34 +598,4 @@ export function profileKey(profile: {
     database.toLowerCase(),
     profile.user ?? '',
   ].join('|');
-}
-
-/**
- * Drop candidates that the window already holds or that repeat inside the
- * batch, so importing twice does not double the list.
- */
-export function dedupeCandidates(
-  candidates: ImportCandidate[],
-  existing: {
-    kind: DbKind;
-    host: string;
-    port: number;
-    database?: string;
-    user?: string;
-    redisDatabase?: number;
-  }[],
-): { accepted: ImportCandidate[]; duplicates: ImportCandidate[] } {
-  const seen = new Set(existing.map((profile) => profileKey(profile)));
-  const accepted: ImportCandidate[] = [];
-  const duplicates: ImportCandidate[] = [];
-  for (const candidate of candidates) {
-    const key = profileKey(candidate.profile);
-    if (seen.has(key)) {
-      duplicates.push(candidate);
-      continue;
-    }
-    seen.add(key);
-    accepted.push(candidate);
-  }
-  return { accepted, duplicates };
 }

@@ -1,3 +1,4 @@
+export * from './address';
 export * from './bridge';
 export * from './db';
 export * from './diff';
