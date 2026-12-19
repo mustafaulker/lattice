@@ -167,19 +167,10 @@ export function analyzeRelease({ currentVersion, commits, mode = 'auto', previou
     const text = formatEntry(commit.description);
     for (const extension of routeScope(commit.scope)) add(extension, rule.section, text);
   }
-  const hasEntries = (extension) => SECTION_ORDER.some((section) => entries[extension][section].length > 0);
-  if (!hasEntries('git') && !hasEntries('db')) {
-    for (const extension of ['git', 'db']) {
-      add(
-        extension,
-        'Changed',
-        `Version aligned with Lattice ${nextVersion}; no extension-specific changes.`,
-      );
+  for (const extension of ['git', 'db']) {
+    if (SECTION_ORDER.every((section) => entries[extension][section].length === 0)) {
+      add(extension, 'Changed', 'No user-facing changes.');
     }
-  } else if (!hasEntries('git')) {
-    add('git', 'Changed', `Version aligned with Lattice Database ${nextVersion}; no Lattice Git changes.`);
-  } else if (!hasEntries('db')) {
-    add('db', 'Changed', `Version aligned with Lattice Git ${nextVersion}; no Lattice Database changes.`);
   }
   return {
     skip: false,
