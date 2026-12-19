@@ -1,0 +1,28 @@
+name: Bug report
+description: Report something that does not work
+labels: [bug]
+body:
+  - type: dropdown
+    id: extension
+    attributes:
+      label: Extension
+      options:
+        - Lattice Git
+        - Lattice Database
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Extension, editor and operating system
+      placeholder: Lattice Git 0.22.1, VS Code 1.96, Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Steps to reproduce, the expected result and the actual result. Remove passwords and connection details.
+    validations:
+      required: true
