@@ -27,6 +27,7 @@ import type {
 } from '@lattice/protocol';
 import { GIT_METHODS, normalizeAutoFetchConfig, normalizeUiConfig } from '@lattice/protocol';
 import { bridge, errorDetail, type ToastItem } from '@lattice/ui/core';
+import { carrySelection, sameDiff } from './diffSelection';
 import { configureDates, fileName, shortSha } from './format';
 import { historySignature, repoSignature } from './stateSignature';
 
@@ -82,6 +83,8 @@ export interface GitLogFilter {
 interface GitUiState {
   initialized: boolean;
   repo: GitRepoState | null;
+  /** Counts state events, for views that follow the working tree. */
+  revision: number;
   config: GitConfig;
   autoFetchStatus: GitAutoFetchStatus;
   version: string;
@@ -265,6 +268,7 @@ const LOG_PAGE = 300;
 /** Monotonic request ids so a slow response never overwrites a newer one. */
 let logRequestSeq = 0;
 let changesRequestSeq = 0;
+let diffRequestSeq = 0;
 let consoleRequestSeq = 0;
 let historyGeneration = 0;
 
@@ -293,6 +297,7 @@ function normalizeConfig(input: Partial<GitConfig> | undefined): GitConfig {
 export const useGit = create<GitUiState>((set, get) => ({
   initialized: false,
   repo: null,
+  revision: 0,
   config: normalizeConfig(undefined),
   autoFetchStatus: EMPTY_AUTO_FETCH_STATUS,
   version: '',
@@ -401,6 +406,8 @@ export const useGit = create<GitUiState>((set, get) => ({
 
   applyState(state) {
     const current = get().repo;
+    set({ revision: get().revision + 1 });
+    followOpenDiff(get, set);
     if (current && repoSignature(current) === repoSignature(state)) return;
     const historyChanged = !current || historySignature(current) !== historySignature(state);
     if (historyChanged) historyGeneration += 1;
@@ -737,7 +744,6 @@ export const useGit = create<GitUiState>((set, get) => ({
   },
 
   async selectChangesFile(selection) {
-    const requestId = ++changesRequestSeq;
     set({
       changesSelection: selection,
       changesLoading: true,
@@ -745,23 +751,7 @@ export const useGit = create<GitUiState>((set, get) => ({
       changesSelectedHunks: [],
       lineSelection: {},
     });
-    try {
-      const diff = await bridge.request<FileDiff | null>(GIT_METHODS.fileDiff, {
-        path: selection.entry.path,
-        origPath: selection.entry.origPath,
-        scope: selection.scope,
-      });
-      if (requestId !== changesRequestSeq) return;
-      set({
-        changesDiff: diff,
-        changesLoading: false,
-        changesSelectedHunks: diff?.hunks.map((hunk) => hunk.id) ?? [],
-      });
-    } catch (error) {
-      if (requestId !== changesRequestSeq) return;
-      set({ changesLoading: false });
-      get().toast('error', 'Could not load the file diff.', errorDetail(error));
-    }
+    await loadChangesDiff(get, set);
   },
 
   clearChangesSelection() {
@@ -780,20 +770,17 @@ export const useGit = create<GitUiState>((set, get) => ({
     set({ containing: {} });
     try {
       const state = await bridge.request<GitRepoState>(GIT_METHODS.state);
-      set({ repo: state });
-      await get().loadLog();
-      await get().loadStash();
+      set({ repo: state, revision: get().revision + 1 });
       void get().loadWorktrees();
       const selection = get().changesSelection;
       if (selection) {
         const updated = state.entries.find(
           (entry) => entry.path === selection.entry.path && entryInScope(entry, selection.scope),
         );
-        if (updated) await get().selectChangesFile({ entry: updated, scope: selection.scope });
+        if (updated) set({ changesSelection: { entry: updated, scope: selection.scope } });
         else get().clearChangesSelection();
       }
-      const active = get().tabs.find((tab) => tab.id === get().activeTab);
-      if (active?.kind === 'diff') await loadDiffForTab(get, set, active.id);
+      await Promise.all([loadChangesDiff(get, set), get().loadLog(), get().loadStash()]);
     } catch (error) {
       get().toast('error', 'Could not refresh the repository.', errorDetail(error));
     }
@@ -938,7 +925,6 @@ export const useGit = create<GitUiState>((set, get) => ({
       scope,
     });
     if (result.ok && result.message) get().toast('info', result.message);
-    get().clearChangesSelection();
   },
   async discardEntries(items) {
     if (items.length === 0) return;
@@ -951,7 +937,6 @@ export const useGit = create<GitUiState>((set, get) => ({
       })),
     });
     if (result.ok && result.message) get().toast('info', result.message);
-    get().clearChangesSelection();
   },
   async resolveConflict(path, side) {
     await get().runAction(
@@ -1023,11 +1008,13 @@ export const useGit = create<GitUiState>((set, get) => ({
       });
       if (!confirmed) return;
     }
-    await get().runAction(method, {
+    const result = await get().runAction(method, {
       path: selection.path,
       origPath: selection.origPath,
       hunkIds,
     });
+    // The picked hunks are gone; start over with the rest selected.
+    if (result.ok) set({ changesSelectedHunks: get().changesDiff?.hunks.map((hunk) => hunk.id) ?? [] });
   },
 
   async commit(push) {
@@ -1414,14 +1401,60 @@ function ensureTab(
   set({ activeTab: tab.id });
 }
 
+/** Loads the selected file's diff. A reload keeps the diff on screen and what was picked in it. */
+async function loadChangesDiff(
+  get: () => GitUiState,
+  set: (partial: Partial<GitUiState>) => void,
+): Promise<void> {
+  const selection = get().changesSelection;
+  if (!selection) return;
+  const requestId = ++changesRequestSeq;
+  try {
+    const diff = await bridge.request<FileDiff | null>(GIT_METHODS.fileDiff, {
+      path: selection.entry.path,
+      origPath: selection.entry.origPath,
+      scope: selection.scope,
+    });
+    if (requestId !== changesRequestSeq) return;
+    const { changesDiff, changesLoading, changesSelectedHunks, lineSelection } = get();
+    if (!changesLoading && sameDiff(changesDiff, diff)) return;
+    const picked = carrySelection(changesDiff, diff, { hunks: changesSelectedHunks, lines: lineSelection });
+    set({
+      changesDiff: diff,
+      changesLoading: false,
+      changesSelectedHunks: picked.hunks,
+      lineSelection: picked.lines,
+    });
+  } catch (error) {
+    // A failed reload keeps the old diff; the host refuses to apply an out-of-date one.
+    if (requestId !== changesRequestSeq || !get().changesLoading) return;
+    set({ changesLoading: false });
+    get().toast('error', 'Could not load the file diff.', errorDetail(error));
+  }
+}
+
+/**
+ * Reloads the diff on screen after a state event. Editing a file that is already
+ * modified leaves the file list as it was, so the event itself is the only sign.
+ */
+function followOpenDiff(get: () => GitUiState, set: (partial: Partial<GitUiState>) => void): void {
+  const { activeTab, tabs } = get();
+  if (activeTab === 'changes') void loadChangesDiff(get, set);
+  const tab = tabs.find((item) => item.id === activeTab);
+  if (tab?.kind === 'diff' && tab.scope !== 'commit') void loadDiffForTab(get, set, tab.id, true);
+}
+
 async function loadDiffForTab(
   get: () => GitUiState,
   set: (partial: Partial<GitUiState>) => void,
   id: string,
+  reload = false,
 ): Promise<void> {
   const tab = get().tabs.find((item) => item.id === id);
   if (!tab || tab.kind !== 'diff') return;
-  set({ diffLoading: true, diffError: null });
+  const requestId = ++diffRequestSeq;
+  if (!reload) set({ diffLoading: true, diffError: null });
+  const isCurrent = () => requestId === diffRequestSeq && get().activeTab === id;
   try {
     const diff = await bridge.request<FileDiff | null>(GIT_METHODS.fileDiff, {
       path: tab.path,
@@ -1433,17 +1466,15 @@ async function loadDiffForTab(
       head: tab.head,
       workingTree: tab.workingTree,
     });
-    if (get().activeTab === id) {
-      set({
-        diff,
-        diffLoading: false,
-        selectedHunks: diff?.hunks.map((hunk) => hunk.id) ?? [],
-      });
-    }
+    if (!isCurrent() || (!get().diffLoading && sameDiff(get().diff, diff))) return;
+    set({
+      diff,
+      diffLoading: false,
+      diffError: null,
+      selectedHunks: diff?.hunks.map((hunk) => hunk.id) ?? [],
+    });
   } catch (error) {
-    if (get().activeTab === id) {
-      set({ diffLoading: false, diffError: errorDetail(error) });
-    }
+    if (isCurrent() && get().diffLoading) set({ diffLoading: false, diffError: errorDetail(error) });
   }
 }
 
@@ -1456,7 +1487,9 @@ function focusTab(get: () => GitUiState, set: (partial: Partial<GitUiState>) => 
 function loadTabData(get: () => GitUiState, set: (partial: Partial<GitUiState>) => void, id: string): void {
   const tab = get().tabs.find((item) => item.id === id);
   if (!tab) return;
-  if (tab.kind === 'diff') {
+  if (tab.kind === 'changes') {
+    void loadChangesDiff(get, set);
+  } else if (tab.kind === 'diff') {
     void loadDiffForTab(get, set, id);
   } else if (tab.kind === 'blame') {
     void loadBlameForTab(get, set, tab);

@@ -5,6 +5,7 @@ import { EmptyState, Icon, IconButton, Loading } from '@lattice/ui/core';
 import { bridge, errorDetail } from '@lattice/ui/core';
 import { useGit, type GitTab } from './store';
 import { DiffView } from './DiffView';
+import { sameDiff } from './diffSelection';
 import { dirPrefix, fileName, statusFromDiff } from './format';
 
 type CompareTab = Extract<GitTab, { kind: 'compare' }>;
@@ -22,12 +23,14 @@ export function CompareView({ tab }: { tab: CompareTab }) {
   const diffSeq = useRef(0);
 
   const selectFile = useCallback(
-    async (file: GitCommitFile) => {
+    async (file: GitCommitFile, reload = false) => {
       const requestId = ++diffSeq.current;
       setSelected(file);
-      setDiffLoading(true);
-      setDiffError(null);
-      setDiff(null);
+      if (!reload) {
+        setDiffLoading(true);
+        setDiffError(null);
+        setDiff(null);
+      }
       try {
         const value = await bridge.request<FileDiff | null>(GIT_METHODS.fileDiff, {
           path: file.path,
@@ -38,7 +41,8 @@ export function CompareView({ tab }: { tab: CompareTab }) {
           workingTree: tab.workingTree,
         });
         if (requestId !== diffSeq.current) return;
-        setDiff(value);
+        setDiff((current) => (sameDiff(current, value) ? current : value));
+        setDiffError(null);
         setDiffLoading(false);
       } catch (reason) {
         if (requestId !== diffSeq.current) return;
@@ -97,7 +101,7 @@ export function CompareView({ tab }: { tab: CompareTab }) {
         selected &&
         value.files.find((file) => file.path === selected.path && file.origPath === selected.origPath);
       if (current) {
-        void selectFile(current);
+        void selectFile(current, !diffLoading);
       } else if (value.files.length > 0) {
         void selectFile(value.files[0]!);
       } else {
@@ -112,6 +116,16 @@ export function CompareView({ tab }: { tab: CompareTab }) {
       setError(errorDetail(reason) ?? String(reason));
     }
   };
+
+  // Follow the working tree and branches that move while the comparison is open.
+  const version = useGit((state) => comparedVersion(state, tab));
+  const loadedVersion = useRef(version);
+  useEffect(() => {
+    if (loadedVersion.current === version) return;
+    loadedVersion.current = version;
+    void reload();
+    // oxlint-disable-next-line react/exhaustive-deps -- reload is new on every render
+  }, [version]);
 
   if (loading) {
     return (
@@ -190,4 +204,11 @@ export function CompareView({ tab }: { tab: CompareTab }) {
       </div>
     </div>
   );
+}
+
+/** Changes whenever the compared content may have changed. */
+function comparedVersion(state: ReturnType<typeof useGit.getState>, tab: CompareTab): string {
+  const shaOf = (name = 'HEAD') =>
+    state.repo?.refs.find((ref) => ref.name === name)?.sha ?? state.repo?.head ?? '';
+  return `${shaOf(tab.base)} ${tab.workingTree ? state.revision : shaOf(tab.head)}`;
 }
