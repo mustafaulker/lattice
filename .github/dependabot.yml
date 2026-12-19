@@ -7,6 +7,9 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: build(deps)
+    ignore:
+      # Must match the minimum editor version in engines.vscode.
+      - dependency-name: '@types/vscode'
     groups:
       npm-dependencies:
         patterns:
