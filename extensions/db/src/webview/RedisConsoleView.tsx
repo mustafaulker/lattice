@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Icon } from '@lattice/ui/core';
-import type { RedisConsoleTab } from './store';
-import { useDb } from './store';
+import { useDb, type RedisConsoleTab } from './store';
 
 export function RedisConsoleView({ tab }: { tab: RedisConsoleTab }) {
   const endRef = useRef<HTMLDivElement>(null);
@@ -9,6 +8,16 @@ export function RedisConsoleView({ tab }: { tab: RedisConsoleTab }) {
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
   }, [tab.entries.length, tab.running]);
+
+  /** Position in the earlier commands, with the text that was typed before looking back. */
+  const recalled = useRef<{ index: number; typed: string } | null>(null);
+  const recall = (step: number) => {
+    const commands = tab.entries.map((entry) => entry.command);
+    const from = recalled.current ?? { index: commands.length, typed: tab.command };
+    const index = Math.max(0, Math.min(commands.length, from.index + step));
+    recalled.current = { ...from, index };
+    useDb.getState().setRedisCommand(tab.id, commands[index] ?? from.typed);
+  };
 
   return (
     <div className="db-redis-console">
@@ -20,7 +29,7 @@ export function RedisConsoleView({ tab }: { tab: RedisConsoleTab }) {
           type="button"
           className="lat-btn"
           title="Clear the console history"
-          onClick={() => useDb.getState().updateTab(tab.id, { entries: [] } as never)}
+          onClick={() => useDb.getState().clearRedisConsole(tab.id)}
         >
           Clear
         </button>
@@ -35,7 +44,7 @@ export function RedisConsoleView({ tab }: { tab: RedisConsoleTab }) {
         {tab.entries.map((entry) => (
           <div className="db-redis-entry" key={entry.id}>
             <div className="db-redis-command">
-              <span className="prompt">redis&gt;</span> {entry.command}
+              <span className="prompt">db{entry.db}&gt;</span> {entry.command}
             </div>
             {entry.error ? (
               <pre className="db-redis-error">{entry.error}</pre>
@@ -52,20 +61,24 @@ export function RedisConsoleView({ tab }: { tab: RedisConsoleTab }) {
         ))}
         {tab.running && (
           <div className="db-redis-command">
-            <span className="prompt">redis&gt;</span> <span className="lat-spinner small" />
+            <span className="lat-spinner small" />
           </div>
         )}
         <div ref={endRef} />
       </div>
       <div className="db-redis-input">
-        <span className="prompt">redis&gt;</span>
+        <span className="prompt">db{tab.db}&gt;</span>
         <input
           value={tab.command}
           onChange={(event) => useDb.getState().setRedisCommand(tab.id, event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault();
+              recalled.current = null;
               void useDb.getState().redisCommand(tab.id);
+            } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+              event.preventDefault();
+              recall(event.key === 'ArrowUp' ? -1 : 1);
             }
           }}
           placeholder="SET key value EX 60"

@@ -6,6 +6,7 @@ import {
   type ConnectionProfile,
   type ConnectionScope,
   type ConnectionSummary,
+  type DbSession,
   type SaveConnectionParams,
   type SaveGroupParams,
   type SavedQuery,
@@ -16,6 +17,7 @@ const PROFILES_KEY = 'lattice.db.connections';
 const SECRET_PREFIX = 'lattice.db.password.';
 const SAVED_KEY = 'lattice.db.savedQueries';
 const GROUPS_KEY = 'lattice.db.groups';
+const SESSION_KEY = 'lattice.db.session';
 
 /** Every profile memento; a profile lives in exactly one of them. */
 const SCOPES: ConnectionScope[] = ['workspace', 'global'];
@@ -271,6 +273,19 @@ export class ConnectionStore {
 
   async setHistory<T>(entries: T[]): Promise<void> {
     await this.context.globalState.update('lattice.db.history', entries);
+  }
+
+  /** The open tabs with their unsaved work, per folder. A window without one forgets its own state. */
+  private get sessionMemento(): vscode.Memento {
+    return this.workspaceAvailable ? this.context.workspaceState : this.context.globalState;
+  }
+
+  session(): DbSession | undefined {
+    return this.sessionMemento.get<DbSession>(SESSION_KEY);
+  }
+
+  async setSession(session: DbSession): Promise<void> {
+    await this.sessionMemento.update(SESSION_KEY, session);
   }
 
   savedQueries(): SavedQuery[] {

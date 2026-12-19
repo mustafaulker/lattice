@@ -53,12 +53,7 @@ export function GroupDialog() {
   };
 
   return (
-    <div
-      className="db-modal-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) useDb.getState().closeGroupDialog();
-      }}
-    >
+    <div className="db-modal-backdrop">
       <div
         className="db-modal db-group-dialog"
         role="dialog"

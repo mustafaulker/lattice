@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DbSearchHit } from '@lattice/protocol';
 import { ContextMenu, EmptyState, Icon, SearchInput, useDelayedFlag, type MenuEntry } from '@lattice/ui/core';
-import type { SearchTab } from './store';
-import { useDb } from './store';
+import { useDb, type SearchTab } from './store';
 
 /**
  * Full-database value search: one `ilike` scan per table over the text-ish
@@ -34,15 +33,23 @@ export function SearchView({ tab }: { tab: SearchTab }) {
   }, [tab.result]);
 
   const openHit = (hit: DbSearchHit) => {
-    void useDb.getState().openTable(hit.schema, hit.table, { column: hit.column, value: matchedValue(hit) });
+    // The key finds exactly this row, also when the matched text is long or not unique.
+    const match = hit.key ?? { [hit.column]: hit.value };
+    useDb.getState().openTable(
+      tab.connectionId,
+      hit.schema,
+      hit.table,
+      Object.entries(match).map(([column, value]) => ({ column, op: 'eq', value })),
+    );
   };
+  const openWhole = (hit: DbSearchHit) => useDb.getState().openTable(tab.connectionId, hit.schema, hit.table);
 
   const rowMenu = (hit: DbSearchHit): MenuEntry[] => [
     { label: 'Open Row', icon: 'table', onSelect: () => openHit(hit) },
     {
       label: 'Open Table',
       icon: 'folder-open',
-      onSelect: () => void useDb.getState().openTable(hit.schema, hit.table),
+      onSelect: () => openWhole(hit),
     },
     { separator: true },
     {
@@ -62,7 +69,7 @@ export function SearchView({ tab }: { tab: SearchTab }) {
     {
       label: 'Copy Matched Value',
       icon: 'copy',
-      onSelect: () => void useDb.getState().copy(matchedValue(hit)),
+      onSelect: () => void useDb.getState().copy(hit.value),
     },
   ];
 
@@ -116,7 +123,7 @@ export function SearchView({ tab }: { tab: SearchTab }) {
                 className="lat-btn"
                 onClick={() => {
                   const first = hits[0];
-                  if (first) void useDb.getState().openTable(first.schema, first.table);
+                  if (first) openWhole(first);
                 }}
               >
                 Open table
@@ -134,7 +141,7 @@ export function SearchView({ tab }: { tab: SearchTab }) {
                 title="Open the matching row"
               >
                 <span className="db-search-column mono">{hit.column}</span>
-                <span className="db-search-value">{highlight(matchedValue(hit), tab.query)}</span>
+                <span className="db-search-value">{highlight(hit.value, tab.query)}</span>
                 <span className="db-search-key">
                   {hit.key
                     ? Object.entries(hit.key)
@@ -151,11 +158,6 @@ export function SearchView({ tab }: { tab: SearchTab }) {
       {menu && <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
     </div>
   );
-}
-
-/** The preview cell of the column that matched, as text. */
-function matchedValue(hit: DbSearchHit): string {
-  return String(hit.preview.find((entry) => entry.column === hit.column)?.value ?? '');
 }
 
 /** Wrap every case-insensitive occurrence of `query` in a mark element. */

@@ -1,5 +1,12 @@
-import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
-import type { ConnectionGroup, ConnectionProfile, ConnectionSummary, DbCatalog } from '@lattice/protocol';
+import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import type {
+  ConnectionGroup,
+  ConnectionProfile,
+  ConnectionSummary,
+  DbCatalog,
+  DbTable,
+  RedisDatabaseInfo,
+} from '@lattice/protocol';
 import { qualifiedName } from '@lattice/protocol';
 import {
   ContextMenu,
@@ -12,7 +19,7 @@ import {
   type MenuEntry,
   type TreeNode,
 } from '@lattice/ui/core';
-import { useDb } from './store';
+import { useCatalog, useDb } from './store';
 
 /** Collapse key for the pseudo group that holds connections without one. */
 const UNGROUPED = '__ungrouped';
@@ -48,16 +55,20 @@ function toggleKey(key: string): (all: string[]) => string[] {
   return (all) => toggleValue(all, key);
 }
 
-export function ConnectionSidebar() {
+const NO_DATABASES: RedisDatabaseInfo[] = [];
+
+/** Memoized: it has no props, and must not render again for every key typed into a console. */
+export const ConnectionSidebar = memo(function ConnectionSidebar() {
   const connections = useDb((state) => state.connections);
   const allGroups = useDb((state) => state.groups);
   const activeId = useDb((state) => state.activeId);
-  const activeState = useDb((state) => state.activeState);
-  const catalog = useDb((state) => state.catalog);
+  const states = useDb((state) => state.states);
+  const activeState = activeId ? states[activeId] : undefined;
+  const catalog = useCatalog(activeId);
   const saved = useDb((state) => state.saved);
-  const catalogLoading = useDb((state) => state.catalogLoading);
-  const redisDatabases = useDb((state) => state.redisDatabases);
-  const redisDatabase = useDb((state) => state.redisDatabase);
+  const catalogLoading = useDb((state) => state.catalogLoading !== null && state.catalogLoading === activeId);
+  const redisDatabases = useDb((state) => (activeId && state.redisDatabases[activeId]) || NO_DATABASES);
+  const redisDatabase = useDb((state) => currentRedisDatabase(state));
   const loadingId = useDb((state) => state.loadingId);
   const profile = connections.find((item) => item.profile.id === activeId)?.profile;
   const [filter, setFilter] = useState('');
@@ -112,7 +123,10 @@ export function ConnectionSidebar() {
     [globalConnections, allGroups],
   );
 
-  const tree = useMemo(() => (catalog ? buildTree(catalog, filter) : []), [catalog, filter]);
+  const { nodes: tree, tables } = useMemo(
+    () => (catalog ? buildTree(catalog, filter) : { nodes: [], tables: new Map<string, DbTable>() }),
+    [catalog, filter],
+  );
   const defaultExpanded = useMemo(() => {
     if (!catalog) return [];
     const preferred = catalog.schemas.find((schema) => schema.name === 'public') ?? catalog.schemas[0];
@@ -122,7 +136,7 @@ export function ConnectionSidebar() {
   const connectionMenu = (event: MouseEvent, profileItem: ConnectionProfile, hasPassword: boolean) => {
     event.preventDefault();
     event.stopPropagation();
-    const connected = activeId === profileItem.id && activeState?.connected;
+    const connected = !!states[profileItem.id]?.connected;
     const inProject = profileItem.scope === 'workspace';
     setMenu({
       x: event.clientX,
@@ -131,7 +145,10 @@ export function ConnectionSidebar() {
         {
           label: connected ? 'Reconnect' : 'Connect',
           icon: 'play',
-          onSelect: () => void useDb.getState().connect(profileItem.id),
+          onSelect: () => {
+            const store = useDb.getState();
+            void (connected ? store.reconnect(profileItem.id) : store.selectConnection(profileItem.id));
+          },
         },
         {
           label: 'Edit Connection…',
@@ -182,21 +199,10 @@ export function ConnectionSidebar() {
         },
         { separator: true },
         {
-          label: 'Delete Connection',
+          label: 'Delete Connection…',
           icon: 'trash',
           danger: true,
-          onSelect: () => {
-            void useDb
-              .getState()
-              .confirm(
-                `Delete “${profileItem.name}”?`,
-                'The saved profile and password will be removed.',
-                'Delete',
-              )
-              .then((ok) => {
-                if (ok) void useDb.getState().deleteConnection(profileItem.id);
-              });
-          },
+          onSelect: () => void useDb.getState().deleteConnection(profileItem.id),
         },
       ],
     });
@@ -355,7 +361,7 @@ export function ConnectionSidebar() {
 
   const renderConnection = ({ profile: item, hasPassword }: ConnectionSummary) => {
     const active = activeId === item.id;
-    const connected = active && !!activeState?.connected;
+    const connected = !!states[item.id]?.connected;
     return (
       <div
         key={item.id}
@@ -363,7 +369,12 @@ export function ConnectionSidebar() {
         title={`${item.host}:${item.port}${item.scope === 'workspace' ? ' — this project only' : ''}${
           hasPassword ? '' : ' — no saved password'
         }`}
-        onClick={() => void useDb.getState().connect(item.id)}
+        role="button"
+        tabIndex={0}
+        onClick={() => void useDb.getState().selectConnection(item.id)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') void useDb.getState().selectConnection(item.id);
+        }}
         onContextMenu={(event) => connectionMenu(event, item, hasPassword)}
       >
         <span
@@ -386,8 +397,14 @@ export function ConnectionSidebar() {
     );
   };
 
+  const refresh = () => {
+    if (activeId) void useDb.getState().refreshCatalog(activeId);
+  };
+
   const nodeMenu = (node: TreeNode, event: MouseEvent) => {
-    if (!node.id.startsWith('table:')) {
+    const table = tables.get(node.id);
+    if (!activeId) return;
+    if (!table) {
       setMenu({
         x: event.clientX,
         y: event.clientY,
@@ -400,22 +417,22 @@ export function ConnectionSidebar() {
           {
             label: 'Refresh Catalog',
             icon: 'refresh',
-            onSelect: () => void useDb.getState().refreshCatalog(),
+            onSelect: refresh,
           },
         ],
       });
       return;
     }
-    const { schema, table, kind } = parseTableNode(node.id);
-    const qualified = qualifiedName(schema, table);
+    const { schema, name } = table;
+    const qualified = qualifiedName(schema, name);
     setMenu({
       x: event.clientX,
       y: event.clientY,
       entries: [
         {
-          label: kind === 'view' ? 'View Data' : 'Open Data',
+          label: 'Open Data',
           icon: 'table',
-          onSelect: () => void useDb.getState().openTable(schema, table),
+          onSelect: () => useDb.getState().openTable(activeId, schema, name),
         },
         {
           label: 'New Console',
@@ -426,18 +443,18 @@ export function ConnectionSidebar() {
         {
           label: 'Show DDL',
           icon: 'code',
-          onSelect: () => void useDb.getState().openDdl(schema, table),
+          onSelect: () => void useDb.getState().openDdl(activeId, schema, name),
         },
         {
           label: 'Copy Qualified Name',
           icon: 'copy',
-          onSelect: () => void useDb.getState().copy(`${schema}.${table}`),
+          onSelect: () => void useDb.getState().copy(qualified),
         },
         { separator: true },
         {
           label: 'Refresh Catalog',
           icon: 'refresh',
-          onSelect: () => void useDb.getState().refreshCatalog(),
+          onSelect: refresh,
         },
       ],
     });
@@ -569,8 +586,15 @@ export function ConnectionSidebar() {
                     key={query.id}
                     className="db-saved-row"
                     title={`${query.name}\n${query.sql}\n${savedOwner(query.connectionId, connections)}\nSaved ${savedAge(query.createdAt)}`}
-                    onDoubleClick={() => useDb.getState().runSaved(query)}
-                    onClick={() => useDb.getState().runSaved(query)}
+                    role="button"
+                    tabIndex={0}
+                    onClick={(event) => {
+                      // The second click of a double click must not open a second console.
+                      if (event.detail <= 1) useDb.getState().openSaved(query);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') useDb.getState().openSaved(query);
+                    }}
                     onContextMenu={(event) => {
                       event.preventDefault();
                       setMenu({
@@ -578,9 +602,9 @@ export function ConnectionSidebar() {
                         y: event.clientY,
                         entries: [
                           {
-                            label: 'Run in New Console',
-                            icon: 'play',
-                            onSelect: () => useDb.getState().runSaved(query),
+                            label: 'Open in New Console',
+                            icon: 'terminal',
+                            onSelect: () => useDb.getState().openSaved(query),
                           },
                           {
                             label: 'Rename…',
@@ -615,8 +639,8 @@ export function ConnectionSidebar() {
                         {savedAge(query.createdAt)}
                       </span>
                     </span>
-                    <span className="db-saved-run" title="Run in a new console">
-                      <Icon name="play" size={10} />
+                    <span className="db-saved-run" title="Open in a new console">
+                      <Icon name="terminal" size={10} />
                     </span>
                   </div>
                 ))}
@@ -640,12 +664,7 @@ export function ConnectionSidebar() {
               </button>
               <span className="grow" />
               {catalogLoading && <span className="lat-spinner small" />}
-              <IconButton
-                icon="refresh"
-                label="Refresh catalog"
-                size={12}
-                onClick={() => void useDb.getState().refreshCatalog()}
-              />
+              <IconButton icon="refresh" label="Refresh catalog" size={12} onClick={refresh} />
             </div>
             {!explorerClosed && (
               <div className="db-explorer-filter">
@@ -660,9 +679,9 @@ export function ConnectionSidebar() {
                   selectedId={selectedNode}
                   onSelect={(node) => setSelectedNode(node.id)}
                   onDoubleClick={(node) => {
-                    if (node.id.startsWith('table:')) {
-                      const parsed = parseTableNode(node.id);
-                      void useDb.getState().openTable(parsed.schema, parsed.table);
+                    const table = tables.get(node.id);
+                    if (table && activeId) {
+                      useDb.getState().openTable(activeId, table.schema, table.name);
                     }
                   }}
                   onContextMenu={nodeMenu}
@@ -692,7 +711,7 @@ export function ConnectionSidebar() {
                 icon="refresh"
                 label="Refresh databases"
                 size={12}
-                onClick={() => void useDb.getState().redisSelectDb(redisDatabase)}
+                onClick={() => activeId && void useDb.getState().refreshRedisDatabases(activeId)}
               />
             </div>
             {!dbsClosed && (
@@ -701,7 +720,13 @@ export function ConnectionSidebar() {
                   <div
                     key={db.index}
                     className={`db-redis-db ${db.index === redisDatabase ? 'active' : ''}`}
-                    onClick={() => void useDb.getState().redisSelectDb(db.index)}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => activeId && void useDb.getState().openRedis(activeId, db.index)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && activeId)
+                        void useDb.getState().openRedis(activeId, db.index);
+                    }}
                   >
                     <Icon name="layers" size={13} />
                     <span>db{db.index}</span>
@@ -711,10 +736,18 @@ export function ConnectionSidebar() {
               </div>
             )}
             <div className="db-redis-actions">
-              <button type="button" className="lat-btn" onClick={() => void useDb.getState().openRedis()}>
+              <button
+                type="button"
+                className="lat-btn"
+                onClick={() => activeId && void useDb.getState().openRedis(activeId)}
+              >
                 <Icon name="key" size={12} /> Key Browser
               </button>
-              <button type="button" className="lat-btn" onClick={() => useDb.getState().openRedisConsole()}>
+              <button
+                type="button"
+                className="lat-btn"
+                onClick={() => activeId && useDb.getState().openRedisConsole(activeId, redisDatabase)}
+              >
                 <Icon name="terminal" size={12} /> Command Console
               </button>
             </div>
@@ -724,12 +757,28 @@ export function ConnectionSidebar() {
       {menu && <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
     </>
   );
+});
+
+/** The database of the key browser on screen, or the one the connection starts in. */
+export function currentRedisDatabase(state: ReturnType<typeof useDb.getState>): number {
+  const tab = state.tabs.find((item) => item.id === state.activeTabId);
+  if (tab && 'db' in tab && tab.connectionId === state.activeId) return tab.db;
+  const browser = state.tabs.find((item) => item.kind === 'redis' && item.connectionId === state.activeId);
+  if (browser?.kind === 'redis') return browser.db;
+  return state.connections.find((item) => item.profile.id === state.activeId)?.profile.redisDatabase ?? 0;
 }
 
-function buildTree(catalog: DbCatalog, filter: string): TreeNode[] {
+/** Tree nodes of a catalog, with the table behind each node; names may hold any character. */
+function buildTree(catalog: DbCatalog, filter: string): { nodes: TreeNode[]; tables: Map<string, DbTable> } {
+  const byNode = new Map<string, DbTable>();
+  const tableNodeId = (table: DbTable): string => {
+    const id = `table:${JSON.stringify([table.schema, table.name])}`;
+    byNode.set(id, table);
+    return id;
+  };
   const needle = filter.trim().toLowerCase();
   const match = (name: string) => !needle || name.toLowerCase().includes(needle);
-  return catalog.schemas.map((schema) => {
+  const nodes = catalog.schemas.map((schema): TreeNode => {
     const tables = schema.tables.filter(
       (table) =>
         table.kind === 'table' || table.kind === 'partitioned-table' || table.kind === 'foreign-table',
@@ -742,7 +791,7 @@ function buildTree(catalog: DbCatalog, filter: string): TreeNode[] {
     const visibleViews = views.filter((table) => match(table.name));
     const visibleFunctions = functions.filter((fn) => match(fn.name));
     const tableNodes: TreeNode[] = visibleTables.map((table) => ({
-      id: `table:${schema.name}.${table.name}:${table.kind}`,
+      id: tableNodeId(table),
       label: table.name,
       icon: 'table',
       iconColor: 'var(--lat-blue)',
@@ -753,7 +802,7 @@ function buildTree(catalog: DbCatalog, filter: string): TreeNode[] {
       title: table.comment ?? table.name,
     }));
     const viewNodes: TreeNode[] = visibleViews.map((view) => ({
-      id: `table:${schema.name}.${view.name}:view`,
+      id: tableNodeId(view),
       label: view.name,
       icon: 'eye',
       iconColor: 'var(--lat-purple)',
@@ -761,7 +810,8 @@ function buildTree(catalog: DbCatalog, filter: string): TreeNode[] {
       meta: 'view',
     }));
     const functionNodes: TreeNode[] = visibleFunctions.map((fn) => ({
-      id: `fn:${schema.name}.${fn.name}`,
+      // Overloads share a name.
+      id: `fn:${JSON.stringify([schema.name, fn.name, fn.signature])}`,
       label: fn.name,
       icon: 'code',
       iconColor: 'var(--lat-amber)',
@@ -804,12 +854,7 @@ function buildTree(catalog: DbCatalog, filter: string): TreeNode[] {
       children,
     };
   });
-}
-
-function parseTableNode(id: string): { schema: string; table: string; kind: string } {
-  const [, rest, kind] = id.split(':');
-  const [schema, table] = (rest ?? '').split('.');
-  return { schema: schema ?? 'public', table: table ?? '', kind: kind ?? 'table' };
+  return { nodes, tables: byNode };
 }
 
 /** One-line SQL preview, safe for the 268px sidebar. */

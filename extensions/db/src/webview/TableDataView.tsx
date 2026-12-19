@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { DB_METHODS, isNumericType, type QueryColumn } from '@lattice/protocol';
 import {
   Button,
@@ -15,30 +15,34 @@ import {
   IconButton,
   Loading,
   bridge,
+  errorDetail,
   formatShortcut,
   type GridColumn,
   type MenuEntry,
 } from '@lattice/ui/core';
-import type { TableTab } from './store';
-import { useDb } from './store';
+import { useCatalog, useDb, type TableTab } from './store';
+import { draftRowKey, loadedRowKey, pendingChanges, rowIdOf } from './store/rows';
+import { isLocked } from './store/table';
+import { CellEditor } from './CellEditor';
 import { columnWidth } from './ResultsGrid';
 import { INSPECT_DELAY, ValueInspector, type InspectedValue } from './ValueInspector';
-import { dataIndex } from './rows';
 
 /** The inline editor is `min(420px, 70vw)` wide in db.css; keep the two in step. */
 const EDITOR_WIDTH = 420;
 /** Room left between a flipped editor and the grid's right edge. */
 const FLIP_MARGIN = 6;
 
-type RowItem =
-  | { kind: 'existing'; index: number; values: (string | null)[] }
-  | { kind: 'insert'; index: number; values: (string | null)[] };
+interface RowItem {
+  key: string;
+  /** Values as they will be saved, pending changes included. */
+  values: (string | null)[];
+  state: 'loaded' | 'changed' | 'deleted' | 'draft';
+}
 
 interface EditingCell {
-  row: number;
+  row: string;
   column: string;
-  initial: string;
-  value: string;
+  value: string | null;
   /** Inline editor placed inside the grid, whatever the cell's position. */
   placement: EditorPlacement;
 }
@@ -106,9 +110,9 @@ export function TableDataView({ tab }: { tab: TableTab }) {
 
   // Escape dismisses the value panel, as it would a tooltip or a dialog, and
   // cancels a click that is still waiting to open it.
-  useEscapeKey(true, closeInspect);
+  useEscapeKey(inspected !== null, closeInspect);
   const { ref: bodyRef, narrow } = useNarrowPanel();
-  const catalog = useDb((state) => state.catalog);
+  const catalog = useCatalog(tab.connectionId);
   const references = useMemo(() => {
     const table = catalog?.schemas
       .find((item) => item.name === tab.schema)
@@ -146,39 +150,45 @@ export function TableDataView({ tab }: { tab: TableTab }) {
     return found;
   }, [catalog, tab.schema, tab.table]);
 
+  const { edits, inserts, deletes } = tab;
   const rows = useMemo<RowItem[]>(() => {
     if (!data) return [];
-    const items: RowItem[] = [];
-    data.rows.forEach((values, index) => {
+    const names = data.columns.map((column) => column.name);
+    const removed = new Set(deletes);
+    const loaded = data.rows.map((values, index): RowItem => {
       const rowId = data.rowIds[index];
-      if (rowId && tab.deletes.includes(rowId)) return;
-      items.push({ kind: 'existing', index, values });
-    });
-    tab.inserts.forEach((values, index) => {
-      items.push({
-        kind: 'insert',
-        index,
-        values: data.columns.map((column) => values[column.name] ?? null),
+      const key = loadedRowKey(rowId, index);
+      const changes = rowId ? edits[rowId] : undefined;
+      if (rowId && removed.has(rowId)) return { key, values, state: 'deleted' };
+      if (!changes) return { key, values, state: 'loaded' };
+      const merged = values.map((value, column) => {
+        const change = changes[names[column]!];
+        return change ? change.value : value;
       });
+      return { key, values: merged, state: 'changed' };
     });
-    return items;
-  }, [data, tab.deletes, tab.inserts]);
+    const drafts = inserts.map((row): RowItem => ({
+      key: draftRowKey(row),
+      values: names.map((name) => row.values[name] ?? null),
+      state: 'draft',
+    }));
+    return [...loaded, ...drafts];
+  }, [data, edits, inserts, deletes]);
 
   const filtered = useMemo(() => {
-    if (!data) return [];
-    const active = Object.entries(filters).filter(([, value]) => value.trim());
+    const active = Object.entries(filters)
+      .filter(([, value]) => value.trim())
+      .map(([key, value]) => [indexFromKey(key), value.trim().toLowerCase()] as const);
     if (active.length === 0) return rows;
-    const indexOf = new Map(data.columns.map((column, index) => [column.name, index]));
-    return rows.filter((row) =>
-      active.every(([key, needle]) => {
-        const name = nameFromKey(key);
-        return (cellValue(row, name, data, tab, indexOf) ?? '')
-          .toLowerCase()
-          .includes(needle.trim().toLowerCase());
-      }),
+    return rows.filter(
+      (row) =>
+        // A new row stays in view until it is saved, or it would seem to be lost.
+        row.state === 'draft' ||
+        active.every(([index, needle]) => (row.values[index] ?? '').toLowerCase().includes(needle)),
     );
-    // oxlint-disable-next-line react/exhaustive-deps -- cellValue reads only these parts of the tab
-  }, [data, rows, filters, tab.inserts, tab.edits]);
+  }, [rows, filters]);
+  const selectedIndex = filtered.findIndex((row) => row.key === tab.selectedRow);
+  const selected = filtered[selectedIndex];
 
   const visibleColumns = useMemo<VisibleColumn[]>(() => {
     if (!data) return [];
@@ -249,36 +259,42 @@ export function TableDataView({ tab }: { tab: TableTab }) {
         {tab.loading ? (
           <Loading label="Loading table…" />
         ) : tab.error ? (
-          <EmptyState icon="error" title="Could not load the table" hint={tab.error} />
-        ) : (
           <EmptyState
-            icon="table"
-            title="No rows"
-            hint="This table is empty, or the current filters hide every row."
+            icon="error"
+            title="Could not load the table"
+            hint={tab.error}
+            action={
+              <Button
+                variant="secondary"
+                icon="refresh"
+                onClick={() => void useDb.getState().reloadTable(tab.id)}
+              >
+                Try again
+              </Button>
+            }
           />
-        )}
+        ) : null}
       </div>
     );
   }
 
-  const pending = Object.keys(tab.edits).length + tab.inserts.length + tab.deletes.length;
+  const pending = pendingChanges(tab);
+  const locked = isLocked(tab);
+  const canEdit = data.editable && !locked;
   const startRow = data.offset + 1;
   const endRow = data.offset + data.rowCount;
-  const columnIndex = new Map(data.columns.map((column, index) => [column.name, index]));
 
-  const valueFor = (row: RowItem, columnName: string): string | null =>
-    cellValue(row, columnName, data, tab, columnIndex);
+  const indexOf = (name: string): number => data.columns.findIndex((item) => item.name === name);
+  const valueFor = (row: RowItem, name: string): string | null => row.values[indexOf(name)] ?? null;
+  const dataTypeOf = (name: string): string | undefined => data.columns[indexOf(name)]?.dataType;
 
-  const dataTypeOf = (name: string): string | undefined =>
-    data.columns.find((item) => item.name === name)?.dataType;
-
-  const isEdited = (row: RowItem, columnName: string): boolean => {
-    if (row.kind === 'insert')
-      return Object.prototype.hasOwnProperty.call(tab.inserts[row.index] ?? {}, columnName);
-    const rowId = data.rowIds[row.index];
-    return (
-      !!rowId && !!tab.edits[rowId] && Object.prototype.hasOwnProperty.call(tab.edits[rowId]!, columnName)
-    );
+  const isEdited = (row: RowItem, name: string): boolean => {
+    if (row.state === 'draft') {
+      const draft = inserts.find((item) => draftRowKey(item) === row.key);
+      return !!draft && Object.hasOwn(draft.values, name);
+    }
+    const rowId = rowIdOf(row.key);
+    return rowId !== null && !!edits[rowId] && Object.hasOwn(edits[rowId], name);
   };
 
   const moveColumn = (name: string, delta: number) => {
@@ -290,41 +306,28 @@ export function TableDataView({ tab }: { tab: TableTab }) {
     setOrder(names);
   };
 
-  const beginEdit = (row: number, columnName: string, cell: Element | null) => {
-    if (!data.editable) return;
+  const beginEdit = (row: RowItem, column: string, cell: Element | null) => {
+    if (!canEdit || row.state === 'deleted') return;
     closeInspect();
-    // Row numbers come from the grid, which renders the filtered list.
-    const item = filtered[row];
-    if (!item) return;
-    const current = valueFor(item, columnName);
-    setEditing({
-      row,
-      column: columnName,
-      initial: current ?? '',
-      value: current ?? '',
-      placement: editorPlacement(cell),
-    });
-    const reference = references.get(columnName);
-    if (reference) {
-      setLookup(null);
-      void useDb
-        .getState()
-        .lookupValues(tab.id, reference)
-        .then((values) => setLookup({ column: columnName, values }));
-    }
+    setEditing({ row: row.key, column, value: valueFor(row, column), placement: editorPlacement(cell) });
+    const reference = references.get(column);
+    setLookup(null);
+    if (!reference) return;
+    void useDb
+      .getState()
+      .lookupValues(tab.id, reference)
+      .then((values) => setLookup({ column, values }));
   };
 
-  const finishEdit = (commit: boolean) => {
-    if (!editing) return;
-    const item = filtered[editing.row];
-    if (commit && item && editing.value !== editing.initial) {
-      useDb.getState().setCell(tab.id, dataIndex(item, data.rows.length), editing.column, editing.value);
-    }
-    setEditing(null);
-  };
+  const setCell = (row: RowItem, column: string, value: string | null) =>
+    useDb.getState().setCell(tab.id, row.key, column, value);
 
-  const openCellMenu = (event: React.MouseEvent, row: RowItem, columnName: string) => {
+  const openCellMenu = (event: React.MouseEvent, row: RowItem, column: string) => {
     event.preventDefault();
+    const cell = cellOf(event.target);
+    const store = useDb.getState();
+    store.selectRow(tab.id, row.key);
+    const editable = canEdit && row.state !== 'deleted';
     setMenu({
       x: event.clientX,
       y: event.clientY,
@@ -332,47 +335,71 @@ export function TableDataView({ tab }: { tab: TableTab }) {
         {
           label: 'Edit Cell',
           icon: 'edit',
-          onSelect: () => beginEdit(filtered.indexOf(row), columnName, cellOf(event.target)),
+          disabled: !editable,
+          onSelect: () => beginEdit(row, column, cell),
         },
         {
           label: 'Set NULL',
           icon: 'minus',
-          onSelect: () =>
-            useDb.getState().setCell(tab.id, dataIndex(row, data.rows.length), columnName, null),
+          disabled: !editable,
+          onSelect: () => setCell(row, column, null),
         },
         {
           label: 'Set Empty String',
           icon: 'code',
-          onSelect: () => useDb.getState().setCell(tab.id, dataIndex(row, data.rows.length), columnName, ''),
+          disabled: !editable,
+          onSelect: () => setCell(row, column, ''),
         },
         { separator: true },
         {
           label: 'Copy Value',
           icon: 'copy',
-          onSelect: () => void useDb.getState().copy(valueFor(row, columnName) ?? 'NULL'),
+          onSelect: () => void store.copy(valueFor(row, column) ?? 'NULL'),
         },
+        {
+          label: 'Copy Row as JSON',
+          icon: 'copy',
+          onSelect: () =>
+            void store.copy(
+              JSON.stringify(
+                Object.fromEntries(data.columns.map((item, index) => [item.name, row.values[index] ?? null])),
+                null,
+                2,
+              ),
+            ),
+        },
+        { separator: true },
+        row.state === 'changed' || row.state === 'deleted'
+          ? {
+              label: row.state === 'deleted' ? 'Keep Row' : 'Revert Row',
+              icon: 'discard',
+              disabled: !canEdit,
+              onSelect: () => store.revertRow(tab.id, row.key),
+            }
+          : {
+              label: 'Delete Row',
+              icon: 'trash',
+              danger: true,
+              disabled: !canEdit,
+              onSelect: () => store.deleteRow(tab.id, row.key),
+            },
       ],
     });
   };
 
   const exportPage = async (format: 'csv' | 'json' | 'sql') => {
     try {
-      await bridge.request(DB_METHODS.exportData, {
+      const result = await bridge.request<{ ok: boolean }>(DB_METHODS.exportData, {
         filename: `${tab.schema}.${tab.table}-${Date.now()}.${format}`,
         format,
         table: `${tab.schema}.${tab.table}`,
         columns: data.columns,
-        rows: rows.map((row) => data.columns.map((column) => valueFor(row, column.name))),
+        // Only what is in the database: a change that is not submitted may never get there.
+        rows: data.rows,
       });
-      useDb.getState().toast('success', 'Table page exported.');
+      if (result.ok) useDb.getState().toast('success', 'Table page exported.');
     } catch (error) {
-      useDb
-        .getState()
-        .toast(
-          'error',
-          'Could not export the table.',
-          error instanceof Error ? error.message : String(error),
-        );
+      useDb.getState().toast('error', 'Could not export the table.', errorDetail(error));
     }
   };
 
@@ -396,7 +423,12 @@ export function TableDataView({ tab }: { tab: TableTab }) {
             key={filter.column}
             className="db-filter-chip"
             title="Clear this filter"
-            onClick={() => void useDb.getState().clearTableFilter(tab.id, filter.column)}
+            onClick={() =>
+              void useDb.getState().changeTable(tab.id, {
+                filters: tab.filters?.filter((item) => item !== filter),
+                offset: 0,
+              })
+            }
           >
             <span>
               {filter.column} = {filter.value}
@@ -409,18 +441,15 @@ export function TableDataView({ tab }: { tab: TableTab }) {
           icon="plus"
           title="Add a draft row"
           onClick={() => useDb.getState().addRow(tab.id)}
-          disabled={!data.editable}
+          disabled={!canEdit}
         >
           Add Row
         </Button>
         <Button
           icon="trash"
           title="Delete the selected row"
-          onClick={() => {
-            const item = filtered[tab.selectedRow];
-            if (item) useDb.getState().deleteRow(tab.id, dataIndex(item, data.rows.length));
-          }}
-          disabled={!data.editable || tab.selectedRow < 0}
+          onClick={() => selected && useDb.getState().deleteRow(tab.id, selected.key)}
+          disabled={!canEdit || !selected || selected.state === 'deleted'}
         >
           Delete
         </Button>
@@ -428,7 +457,7 @@ export function TableDataView({ tab }: { tab: TableTab }) {
           icon="discard"
           title="Discard every pending edit"
           onClick={() => useDb.getState().revertEdits(tab.id)}
-          disabled={pending === 0}
+          disabled={pending === 0 || locked}
         >
           Revert
         </Button>
@@ -437,9 +466,9 @@ export function TableDataView({ tab }: { tab: TableTab }) {
           icon="check"
           title="Apply pending inserts, updates and deletes"
           onClick={() => void useDb.getState().submitEdits(tab.id)}
-          disabled={!data.editable || pending === 0}
+          disabled={!canEdit || pending === 0}
         >
-          Submit{pending > 0 ? ` (${pending})` : ''}
+          {tab.saving ? 'Saving…' : `Submit${pending > 0 ? ` (${pending})` : ''}`}
         </Button>
         <div className="divider" />
         <div className="db-table-actions">
@@ -455,7 +484,7 @@ export function TableDataView({ tab }: { tab: TableTab }) {
           <IconButton
             icon="refresh"
             label="Reload table"
-            onClick={() => void useDb.getState().loadTable(tab.id, data.offset)}
+            onClick={() => void useDb.getState().reloadTable(tab.id)}
           />
           <IconButton
             icon="eye"
@@ -473,7 +502,7 @@ export function TableDataView({ tab }: { tab: TableTab }) {
           <IconButton
             icon="code"
             label="Show the table DDL"
-            onClick={() => void useDb.getState().openDdl(tab.schema, tab.table)}
+            onClick={() => void useDb.getState().openDdl(tab.connectionId, tab.schema, tab.table)}
           />
           <IconButton
             icon="cloud-download"
@@ -543,6 +572,12 @@ export function TableDataView({ tab }: { tab: TableTab }) {
           })}
         </div>
       )}
+      {tab.error && (
+        <div className="db-error-banner">
+          <Icon name="error" size={13} />
+          <span>{tab.error}</span>
+        </div>
+      )}
       <div className={`db-table-body ${narrow ? 'narrow' : ''}`} ref={bodyRef}>
         {transpose && transposed ? (
           <Grid
@@ -573,8 +608,8 @@ export function TableDataView({ tab }: { tab: TableTab }) {
             }}
             pinned={pinned}
             onPinColumn={(key) => setPinned((keys) => (keys.includes(key) ? keys : [...keys, key]))}
-            cellClassName={(_row, index, column) =>
-              editing && editing.row === index && editing.column === nameFromKey(column.key)
+            cellClassName={(row, _index, column) =>
+              editing && editing.row === row.key && editing.column === nameFromKey(column.key)
                 ? 'editing'
                 : undefined
             }
@@ -586,24 +621,24 @@ export function TableDataView({ tab }: { tab: TableTab }) {
                   }
                 : undefined
             }
-            rowKey={(row) => (row.kind === 'existing' ? `r${row.index}` : `i${row.index}`)}
-            selectedIndex={tab.selectedRow}
-            onSelect={(index) => useDb.getState().updateTab(tab.id, { selectedRow: index } as never)}
-            onSort={(column) => void useDb.getState().setTableOrder(tab.id, nameFromKey(column.key))}
-            onCellDoubleClick={(_row, index, column, event) =>
-              beginEdit(index, nameFromKey(column.key), cellOf(event.target))
+            rowKey={(row) => row.key}
+            selectedIndex={selectedIndex}
+            onSelect={(index) => useDb.getState().selectRow(tab.id, filtered[index]?.key ?? null)}
+            onSort={(column) => void useDb.getState().sortTable(tab.id, nameFromKey(column.key))}
+            onCellDoubleClick={(row, _index, column, event) =>
+              beginEdit(row, nameFromKey(column.key), cellOf(event.target))
             }
             onCellClick={(row, _index, column, event) => {
-              if (editing) finishEdit(true);
               const name = nameFromKey(column.key);
               const type = dataTypeOf(name);
               const reference = references.get(name);
               const current = valueFor(row, name);
               if ((event.metaKey || event.ctrlKey) && reference && current !== null) {
-                void useDb.getState().openTable(reference.schema, reference.table, {
-                  column: reference.column,
-                  value: current,
-                });
+                useDb
+                  .getState()
+                  .openTable(tab.connectionId, reference.schema, reference.table, [
+                    { column: reference.column, op: 'eq', value: current },
+                  ]);
                 return;
               }
               const pk = data.pkColumns[0];
@@ -612,26 +647,20 @@ export function TableDataView({ tab }: { tab: TableTab }) {
                   ? children.map((child) => ({
                       label: child.label,
                       onClick: () =>
-                        void useDb.getState().openTable(child.schema, child.table, {
-                          column: child.column,
-                          value: current ?? '',
-                        }),
+                        useDb
+                          .getState()
+                          .openTable(tab.connectionId, child.schema, child.table, [
+                            { column: child.column, op: 'eq', value: current ?? '' },
+                          ]),
                     }))
                   : [];
               scheduleInspect({ field: name, type, value: current, relations });
             }}
-            rowClassName={(row) => {
-              if (row.kind === 'insert') return 'db-row-insert';
-              const rowId = data.rowIds[row.index];
-              const pending = rowId ? tab.edits[rowId] : undefined;
-              return pending && Object.keys(pending).length > 0 ? 'db-row-pending' : '';
-            }}
-            renderCell={(row, column, rowIndexFromPosition) => {
+            rowClassName={(row) => ROW_CLASSES[row.state]}
+            renderCell={(row, column) => {
               const columnName = nameFromKey(column.key);
-              const display = valueFor(row, columnName);
-              const rowIndex = rowIndexFromPosition;
-              const cellEditing = editing && editing.row === rowIndex && editing.column === columnName;
-              if (cellEditing) {
+              const display = row.values[indexFromKey(column.key)] ?? null;
+              if (editing && editing.row === row.key && editing.column === columnName) {
                 const { flip, inset } = editing.placement;
                 return (
                   <span
@@ -643,14 +672,13 @@ export function TableDataView({ tab }: { tab: TableTab }) {
                     <CellEditor
                       value={editing.value}
                       type={dataTypeOf(columnName) ?? 'text'}
-                      datalist={lookup?.column === columnName ? lookup.values : undefined}
-                      onChange={(value) => setEditing({ ...editing, value })}
-                      onCommit={() => finishEdit(true)}
-                      onCancel={() => finishEdit(false)}
-                      onNull={() => {
-                        useDb.getState().setCell(tab.id, dataIndex(row, data.rows.length), columnName, null);
+                      hasChoices={references.has(columnName)}
+                      choices={lookup?.column === columnName ? lookup.values : undefined}
+                      onCommit={(value) => {
+                        setCell(row, columnName, value);
                         setEditing(null);
                       }}
+                      onCancel={() => setEditing(null)}
                     />
                   </span>
                 );
@@ -668,7 +696,7 @@ export function TableDataView({ tab }: { tab: TableTab }) {
                   }
                   onContextMenu={(event) => openCellMenu(event, row, columnName)}
                 >
-                  {display === null ? (row.kind === 'insert' ? '' : 'NULL') : display}
+                  {display === null ? (row.state === 'draft' ? 'default' : 'NULL') : display}
                 </span>
               );
             }}
@@ -688,26 +716,27 @@ export function TableDataView({ tab }: { tab: TableTab }) {
         )}
       </div>
       <div className="lat-statusline">
-        <span>
-          {startRow}–{Math.max(startRow, endRow)} of {data.rowCount}
-        </span>
+        <span>{data.rowCount === 0 ? 'No rows' : `Rows ${startRow}–${endRow}`}</span>
         {data.truncated && <span className="lat-faint">more rows available</span>}
-        {pending > 0 && <span className="db-pending-status">{pending} pending changes</span>}
+        {tab.loading && <span className="lat-spinner small" />}
+        {pending > 0 && <span className="db-pending-status">{pending} not submitted</span>}
         {data.editable && <span className="lat-faint db-table-hint">Double-click a cell to edit</span>}
         <span className="grow" />
         <button
           type="button"
           className="lat-btn"
-          disabled={data.offset === 0}
-          onClick={() => void useDb.getState().loadTable(tab.id, Math.max(0, data.offset - data.limit))}
+          disabled={data.offset === 0 || locked}
+          onClick={() =>
+            void useDb.getState().changeTable(tab.id, { offset: Math.max(0, data.offset - data.limit) })
+          }
         >
           <Icon name="chevron-left" size={12} /> Previous
         </button>
         <button
           type="button"
           className="lat-btn"
-          disabled={!data.truncated}
-          onClick={() => void useDb.getState().loadTable(tab.id, data.offset + data.limit)}
+          disabled={!data.truncated || locked}
+          onClick={() => void useDb.getState().changeTable(tab.id, { offset: data.offset + data.limit })}
         >
           Next <Icon name="chevron-right" size={12} />
         </button>
@@ -742,123 +771,14 @@ function nameFromKey(key: string): string {
   return key.split(':').slice(1).join(':');
 }
 
-/** Current cell text, preferring pending edits and insert drafts over the loaded row. */
-function cellValue(
-  row: RowItem,
-  name: string,
-  data: NonNullable<TableTab['data']>,
-  tab: TableTab,
-  indexOf: Map<string, number>,
-): string | null {
-  if (row.kind === 'insert') {
-    const insert = tab.inserts[row.index];
-    return insert && Object.prototype.hasOwnProperty.call(insert, name) ? (insert[name] ?? null) : null;
-  }
-  const column = indexOf.get(name) ?? -1;
-  const rowId = data.rowIds[row.index];
-  const pendingRow = rowId ? tab.edits[rowId] : undefined;
-  if (pendingRow && Object.prototype.hasOwnProperty.call(pendingRow, name)) return pendingRow[name] ?? null;
-  return row.values[column] ?? null;
+/** Column index encoded in a grid or filter key. */
+function indexFromKey(key: string): number {
+  return Number(key.slice(0, key.indexOf(':')));
 }
 
-function toLocalInput(value: string): string {
-  return value ? value.replace(' ', 'T').slice(0, 19) : '';
-}
-
-function fromLocalInput(value: string): string {
-  if (!value) return '';
-  return value.length === 16 ? `${value.replace('T', ' ')}:00` : value.replace('T', ' ');
-}
-
-/** Boolean select choice; PostgreSQL sends 't'/'f' and clients may send 'true'/'false'. */
-const BOOLEAN_CHOICES: Record<string, string> = { t: 'true', true: 'true', f: 'false', false: 'false' };
-
-function CellEditor({
-  value,
-  type,
-  datalist,
-  onChange,
-  onCommit,
-  onCancel,
-  onNull,
-}: {
-  value: string;
-  type: string;
-  datalist?: string[];
-  onChange: (value: string) => void;
-  onCommit: () => void;
-  onCancel: () => void;
-  onNull: () => void;
-}) {
-  const timezone = useRef(value.match(/([+-]\d{2}(?::?\d{2})?|Z)$/)?.[0] ?? '');
-  const shared = {
-    className: 'db-cell-input',
-    autoFocus: true,
-    onBlur: onCommit,
-    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
-      if (event.key === 'Enter') onCommit();
-      else if (event.key === 'Escape') onCancel();
-    },
-  } as const;
-
-  const isBoolean = /^bool/i.test(type);
-  const isDate = /^date$/i.test(type);
-  const isTimestamp = /timestamp|time with/i.test(type);
-  const isNumeric = isNumericType(type);
-
-  return (
-    <>
-      {isBoolean ? (
-        <select
-          {...shared}
-          value={BOOLEAN_CHOICES[value] ?? ''}
-          onChange={(event) => onChange(event.target.value)}
-        >
-          <option value="">NULL</option>
-          <option value="true">true</option>
-          <option value="false">false</option>
-        </select>
-      ) : isDate ? (
-        <input
-          {...shared}
-          type="date"
-          value={value.slice(0, 10)}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      ) : isTimestamp ? (
-        <input
-          {...shared}
-          type="datetime-local"
-          step={1}
-          value={toLocalInput(value)}
-          onChange={(event) => onChange(`${fromLocalInput(event.target.value)}${timezone.current}`)}
-        />
-      ) : (
-        <input
-          {...shared}
-          type={isNumeric ? 'number' : 'text'}
-          step={isNumeric ? 'any' : undefined}
-          list={datalist ? 'db-fk-values' : undefined}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      )}
-      <button
-        type="button"
-        className="db-cell-null"
-        title="Set NULL"
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={onNull}
-      >
-        NULL
-      </button>
-      {datalist && (
-        <datalist id="db-fk-values">
-          {datalist.map((item) => (
-            <option key={item} value={item} aria-label={item} />
-          ))}
-        </datalist>
-      )}
-    </>
-  );
-}
+const ROW_CLASSES: Record<RowItem['state'], string> = {
+  loaded: '',
+  changed: 'db-row-pending',
+  deleted: 'db-row-delete',
+  draft: 'db-row-insert',
+};

@@ -105,6 +105,26 @@ export function returnsRows(sql: string): boolean {
   return /^(?:table|values)\b/i.test(text);
 }
 
+/**
+ * Hides the password of a role or server statement, for the stored history. The placeholder is not
+ * valid SQL on purpose: running the entry again must fail instead of setting a wrong password.
+ */
+export function redactPasswords(sql: string): string {
+  return splitSqlStatements(sql).reduceRight((text, statement) => {
+    if (
+      !/^(?:create|alter)\s+(?:user|role|group|server|foreign|subscription)\b/i.test(
+        stripLeadingComments(statement.text),
+      )
+    )
+      return text;
+    const redacted = text
+      .slice(statement.start, statement.end)
+      .replace(/(\bpassword\s+)E?'(?:[^'\\]|''|\\.)*'/gi, '$1<hidden>')
+      .replace(/(\bpassword\s*=\s*)[^\s']+/gi, '$1<hidden>');
+    return text.slice(0, statement.start) + redacted + text.slice(statement.end);
+  }, sql);
+}
+
 export function quoteIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }

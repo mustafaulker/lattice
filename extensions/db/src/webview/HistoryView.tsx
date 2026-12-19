@@ -1,19 +1,9 @@
-import { DB_METHODS } from '@lattice/protocol';
-import { EmptyState, Icon, IconButton, Loading, bridge } from '@lattice/ui/core';
-import type { HistoryTab } from './store';
-import { useDb } from './store';
+import type { QueryHistoryEntry } from '@lattice/protocol';
+import { EmptyState, Icon, IconButton, Loading } from '@lattice/ui/core';
+import { useDb, type HistoryTab } from './store';
 
 export function HistoryView({ tab }: { tab: HistoryTab }) {
-  const reload = () => void useDb.getState().openHistoryEntries(tab.id);
-
-  const clear = async () => {
-    const ok = await useDb
-      .getState()
-      .confirm('Clear query history?', 'All stored queries for Lattice will be removed.', 'Clear');
-    if (!ok) return;
-    await bridge.request(DB_METHODS.clearHistory);
-    reload();
-  };
+  const open = (entry: QueryHistoryEntry) => useDb.getState().openConsole(entry.sql, entry.connectionId);
 
   return (
     <div className="db-history">
@@ -22,8 +12,16 @@ export function HistoryView({ tab }: { tab: HistoryTab }) {
         <span className="db-console-title">Query history</span>
         <span className="db-key-count">{tab.entries.length} entries</span>
         <span className="grow" />
-        <IconButton icon="refresh" label="Reload history" onClick={reload} />
-        <IconButton icon="trash" label="Clear history" onClick={() => void clear()} />
+        <IconButton
+          icon="refresh"
+          label="Reload history"
+          onClick={() => void useDb.getState().loadHistory(tab.id)}
+        />
+        <IconButton
+          icon="trash"
+          label="Clear history"
+          onClick={() => void useDb.getState().clearHistory(tab.id)}
+        />
       </div>
       {tab.entries.length === 0 ? (
         tab.loading ? (
@@ -41,7 +39,7 @@ export function HistoryView({ tab }: { tab: HistoryTab }) {
             <div
               key={entry.id}
               className={`db-history-row ${entry.error ? 'error' : ''}`}
-              onDoubleClick={() => useDb.getState().openConsole(entry.sql)}
+              onDoubleClick={() => open(entry)}
               title="Double-click to open in a new console"
             >
               <span className="time">{formatTime(entry.startedAt)}</span>
@@ -61,7 +59,7 @@ export function HistoryView({ tab }: { tab: HistoryTab }) {
                   type="button"
                   className="lat-iconbtn"
                   title="Open in console"
-                  onClick={() => useDb.getState().openConsole(entry.sql)}
+                  onClick={() => open(entry)}
                 >
                   <Icon name="terminal" size={12} />
                 </button>

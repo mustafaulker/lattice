@@ -11,7 +11,7 @@ import {
   type IconName,
 } from '@lattice/ui/core';
 import { useDb, type DbTab } from './store';
-import { ConnectionSidebar } from './ConnectionSidebar';
+import { ConnectionSidebar, currentRedisDatabase } from './ConnectionSidebar';
 import { ConnectionDialog } from './ConnectionDialog';
 import { GroupDialog } from './GroupDialog';
 
@@ -22,6 +22,8 @@ import { HistoryView } from './HistoryView';
 
 import { SearchView } from './SearchView';
 import { ActivityView } from './ActivityView';
+import { syncSession } from './store/session';
+import { unsavedWork } from './store/tabs';
 import './db.css';
 
 // The SQL console and DDL viewer drag in CodeMirror and the diagram its layout
@@ -47,13 +49,13 @@ export function App() {
   const initialized = useDb((state) => state.initialized);
   const activeId = useDb((state) => state.activeId);
   const connections = useDb((state) => state.connections);
-  const activeState = useDb((state) => state.activeState);
+  const activeState = useDb((state) => (state.activeId ? state.states[state.activeId] : undefined));
   const loadingId = useDb((state) => state.loadingId);
   const tabs = useDb((state) => state.tabs);
   const activeTabId = useDb((state) => state.activeTabId);
   const dialog = useDb((state) => state.dialog);
   const toasts = useDb((state) => state.toasts);
-  const redisDatabase = useDb((state) => state.redisDatabase);
+  const redisDatabase = useDb(currentRedisDatabase);
   const version = useDb((state) => state.version);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   const profile = connections.find((item) => item.profile.id === activeId)?.profile;
@@ -63,7 +65,10 @@ export function App() {
     activeTabId: () => useDb.getState().activeTabId,
     activateTab: (id) => useDb.getState().activateTab(id),
     closeTab: (id) => useDb.getState().closeTab(id),
+    reopenTab: () => useDb.getState().reopenTab(),
   });
+
+  useEffect(() => syncSession(useDb), []);
 
   useEffect(() => {
     const off = bridge.onEvent((event) => {
@@ -151,7 +156,7 @@ export function App() {
                       type="button"
                       className="lat-btn"
                       title="Browse and edit Redis keys"
-                      onClick={() => void useDb.getState().openRedis()}
+                      onClick={() => void useDb.getState().openRedis(activeId)}
                     >
                       <Icon name="layers" size={13} /> Keys
                     </button>
@@ -159,7 +164,7 @@ export function App() {
                       type="button"
                       className="lat-btn"
                       title="Open a Redis command console"
-                      onClick={() => useDb.getState().openRedisConsole()}
+                      onClick={() => useDb.getState().openRedisConsole(activeId, redisDatabase)}
                     >
                       <Icon name="terminal" size={13} /> Console
                     </button>
@@ -169,7 +174,7 @@ export function App() {
                   type="button"
                   className="lat-btn"
                   title="Browse recent queries"
-                  onClick={() => void useDb.getState().openHistory()}
+                  onClick={() => useDb.getState().openHistory(activeId)}
                 >
                   <Icon name="history" size={13} /> History
                 </button>
@@ -179,7 +184,7 @@ export function App() {
                       type="button"
                       className="lat-btn"
                       title="Draw the schema and its foreign keys"
-                      onClick={() => void useDb.getState().openErd()}
+                      onClick={() => useDb.getState().openErd(activeId)}
                     >
                       <Icon name="layers" size={13} /> Diagram
                     </button>
@@ -187,7 +192,7 @@ export function App() {
                       type="button"
                       className="lat-btn"
                       title="Search every table for a value"
-                      onClick={() => useDb.getState().openSearch()}
+                      onClick={() => useDb.getState().openSearch(activeId)}
                     >
                       <Icon name="search" size={13} /> Search
                     </button>
@@ -195,7 +200,7 @@ export function App() {
                       type="button"
                       className="lat-btn"
                       title="See running queries and cancel them"
-                      onClick={() => useDb.getState().openActivity()}
+                      onClick={() => useDb.getState().openActivity(activeId)}
                     >
                       <Icon name="layers" size={13} /> Activity
                     </button>
@@ -203,7 +208,7 @@ export function App() {
                       type="button"
                       className="lat-btn"
                       title="Reload the catalog"
-                      onClick={() => void useDb.getState().refreshCatalog()}
+                      onClick={() => void useDb.getState().refreshCatalog(activeId)}
                     >
                       <Icon name="refresh" size={13} /> Refresh
                     </button>
@@ -240,8 +245,10 @@ export function App() {
               tabs={tabs.map((tab) => ({
                 id: tab.id,
                 label: tab.title,
+                title: connections.find((item) => item.profile.id === tab.connectionId)?.profile.name,
                 icon: TAB_ICONS[tab.kind],
                 closable: true,
+                dirty: unsavedWork(tab) !== null,
                 badge:
                   tab.kind === 'console' && tab.results.length > 0
                     ? String(tab.results[tab.resultIndex]?.rowCount ?? '')
@@ -258,9 +265,7 @@ export function App() {
           )}
 
           <div className="lat-main">
-            {!activeId ? (
-              <Welcome hasConnections={connections.length > 0} />
-            ) : activeTab ? (
+            {activeTab ? (
               <Suspense
                 fallback={
                   <div className="db-tab-loading">
@@ -270,6 +275,8 @@ export function App() {
               >
                 <TabContent tab={activeTab} />
               </Suspense>
+            ) : !activeId ? (
+              <Welcome hasConnections={connections.length > 0} />
             ) : (
               <div className="lat-empty">
                 <div className="title">No tab open</div>
@@ -279,7 +286,7 @@ export function App() {
                   title="Open a console tab"
                   onClick={() =>
                     profile?.kind === 'redis'
-                      ? useDb.getState().openRedisConsole()
+                      ? useDb.getState().openRedisConsole(activeId)
                       : useDb.getState().openConsole()
                   }
                 >

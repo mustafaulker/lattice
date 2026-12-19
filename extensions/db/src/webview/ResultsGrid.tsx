@@ -16,16 +16,19 @@ import { INSPECT_DELAY, ValueInspector, type InspectedValue } from './ValueInspe
 
 export function ResultsGrid({
   result,
+  fetching,
   onFetchMore,
   onExport,
   onCopy,
 }: {
   result: QueryResult;
+  fetching?: boolean;
   onFetchMore?: () => void;
   onExport?: (format: 'csv' | 'json' | 'sql') => void;
   onCopy?: (text: string) => void;
 }) {
-  const [selected, setSelected] = useState(-1);
+  // The row itself, because its position changes with the filter and the sorting.
+  const [selected, setSelected] = useState<(string | null)[] | null>(null);
   const [filter, setFilter] = useState('');
   const [sort, setSort] = useState<{ key: string; direction: 'asc' | 'desc' } | null>(null);
   // The panel opens a beat after the click, so the first half of a double click
@@ -40,7 +43,7 @@ export function ResultsGrid({
 
   // Escape dismisses the value panel, as it would a tooltip or a dialog, and
   // cancels a click that is still waiting to open it.
-  useEscapeKey(true, closeInspect);
+  useEscapeKey(inspected !== null, closeInspect);
   // Subscribed so a density change repaints the grid at the new row height.
   useDb((state) => state.config.ui.density);
   const rows = useMemo(() => {
@@ -50,16 +53,11 @@ export function ResultsGrid({
       : result.rows;
     if (!sort) return visible;
     const index = Number(sort.key.split(':')[0]);
-    const factor = sort.direction === 'asc' ? 1 : -1;
-    return [...visible].sort((a, b) => {
-      const left = a[index] ?? '';
-      const right = b[index] ?? '';
-      const asNumber = Number(left) - Number(right);
-      const comparison =
-        Number.isFinite(asNumber) && left !== '' && right !== '' ? asNumber : left.localeCompare(right);
-      return comparison * factor;
-    });
-  }, [result.rows, filter, sort]);
+    const numeric = isNumericType(result.columns[index]?.dataType);
+    return [...visible].sort((a, b) =>
+      compareCells(a[index] ?? null, b[index] ?? null, numeric, sort.direction === 'desc'),
+    );
+  }, [result.rows, result.columns, filter, sort]);
   const columns = useMemo<GridColumn[]>(() => {
     return result.columns.map((column, index) => ({
       key: `${index}:${column.name}`,
@@ -83,15 +81,22 @@ export function ResultsGrid({
           placeholder="Filter rows"
         />
         <span className="db-rowcount">
-          {filter.trim() ? `${rows.length} of ${result.rowCount}` : result.rowCount}{' '}
-          {result.rowCount === 1 ? 'row' : 'rows'}
+          {filter.trim() && `${rows.length} of `}
+          {result.truncated && 'first '}
+          {result.rows.length} {result.rows.length === 1 ? 'row' : 'rows'}
         </span>
         <span className="db-duration">{result.durationMs} ms</span>
         {result.command && <span className="db-command">{result.command}</span>}
         <span className="grow" />
         {result.truncated && onFetchMore && (
-          <button type="button" className="lat-btn" title="Fetch the next page of rows" onClick={onFetchMore}>
-            <Icon name="arrow-down" size={12} /> Fetch next
+          <button
+            type="button"
+            className="lat-btn"
+            title="Fetch the next page of rows"
+            disabled={fetching}
+            onClick={onFetchMore}
+          >
+            <Icon name="arrow-down" size={12} /> {fetching ? 'Fetching…' : 'Fetch next'}
           </button>
         )}
         {onExport && (
@@ -119,8 +124,8 @@ export function ResultsGrid({
           rowHeight={uiMetrics().row}
           columns={columns}
           rowKey={(_, index) => String(index)}
-          selectedIndex={selected}
-          onSelect={setSelected}
+          selectedIndex={selected ? rows.indexOf(selected) : -1}
+          onSelect={(index) => setSelected(rows[index] ?? null)}
           onSort={(column) =>
             setSort((current) =>
               current?.key === column.key
@@ -166,6 +171,28 @@ export function ResultsGrid({
       </div>
     </div>
   );
+}
+
+/** Orders two cells; NULL comes last in both directions. */
+export function compareCells(
+  a: string | null,
+  b: string | null,
+  numeric: boolean,
+  descending: boolean,
+): number {
+  if (a === null || b === null) return Number(a === null) - Number(b === null);
+  const order = numeric ? compareNumbers(a, b) : a.localeCompare(b);
+  return descending ? -order : order;
+}
+
+function compareNumbers(a: string, b: string): number {
+  // Above 2^53 a number would call two different keys equal.
+  if (/^-?\d+$/.test(a) && /^-?\d+$/.test(b)) {
+    const difference = BigInt(a) - BigInt(b);
+    return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+  }
+  const difference = Number(a) - Number(b);
+  return Number.isNaN(difference) ? a.localeCompare(b) : difference;
 }
 
 export function columnWidth(name: string, rows: (string | null)[][], index: number): number {

@@ -134,6 +134,7 @@ export interface DbInitPayload {
   groups: ConnectionGroup[];
   saved: SavedQuery[];
   lastConnectionId?: string;
+  session?: DbSession;
   version?: string;
   /** Name of the open folder, when the window has one; unset in a bare window. */
   workspace?: string;
@@ -148,6 +149,54 @@ export interface SaveConnectionParams {
 
 export interface ConnectParams {
   id: string;
+  /** Ends the current connection first, with every transaction open on it. */
+  reconnect?: boolean;
+}
+
+export interface ConnectResult {
+  state: ConnectionState;
+  catalog?: DbCatalog;
+  redisDatabases?: RedisDatabaseInfo[];
+}
+
+/** A pending change of one table cell, with the value it replaces. */
+export interface CellEdit {
+  value: string | null;
+  original: string | null;
+}
+
+export type TableFilter = { column: string; op: 'eq'; value: string };
+
+/** A tab as it is stored, so that unsaved work survives a closed or reloaded window. */
+export type SavedTab = { id: string; title: string; connectionId: string } & (
+  | { kind: 'console'; sql: string; mode: 'auto' | 'manual' }
+  | {
+      kind: 'table';
+      schema: string;
+      table: string;
+      offset: number;
+      filters?: TableFilter[];
+      orderBy?: { column: string; direction: 'asc' | 'desc' }[];
+      edits: Record<string, Record<string, CellEdit>>;
+      inserts: { id: string; values: Record<string, string | null> }[];
+      deletes: string[];
+    }
+  | {
+      kind: 'redis';
+      db: number;
+      filter: string;
+      typeFilter: string;
+      selectedKey: string | null;
+      draft: { text: string; original: string } | null;
+    }
+  | { kind: 'redis-console'; db: number; command: string }
+);
+
+export interface DbSession {
+  tabs: SavedTab[];
+  activeTabId: string | null;
+  /** Consoles that were closed with text in them, newest first. */
+  closed: SavedTab[];
 }
 
 export interface CommitTransactionParams {
@@ -259,6 +308,8 @@ export interface DbSearchHit {
   column: string;
   /** Primary-key values, used to open the row; null when the table has no key. */
   key: Record<string, string> | null;
+  /** Text of the matched column. */
+  value: string;
   preview: Array<{ column: string; value: string | null }>;
 }
 
@@ -372,6 +423,8 @@ export interface PendingEdit {
   rowId?: string;
   values?: Record<string, string | null>;
   changes?: Record<string, string | null>;
+  /** The loaded values of the changed columns; the save is refused when a row holds others by now. */
+  original?: Record<string, string | null>;
 }
 
 export interface EditPreview {
@@ -412,15 +465,11 @@ export interface RedisKeyInfo {
 
 export interface RedisScanParams {
   connectionId: string;
+  db: number;
   cursor?: string;
   match?: string;
   type?: string;
   count?: number;
-}
-
-export interface RedisSelectParams {
-  connectionId: string;
-  db: number;
 }
 
 export interface RedisScanResult {
@@ -453,6 +502,8 @@ export interface RedisValue {
 
 export interface RedisCommandParams {
   connectionId: string;
+  /** Database the prompt shows. */
+  db: number;
   argv: string[];
 }
 
@@ -460,44 +511,47 @@ export interface RedisCommandResult {
   type: string;
   value: unknown;
   durationMs: number;
-}
-
-export interface RedisTtlParams {
-  connectionId: string;
-  key: string;
-  ttl: number;
+  /** Database the console is in after the command. */
+  db: number;
 }
 
 export interface RedisKeyParams {
   connectionId: string;
+  db: number;
   key: string;
 }
 
-export interface RedisRenameParams {
-  connectionId: string;
-  key: string;
+export interface RedisTtlParams extends RedisKeyParams {
+  ttl: number;
+}
+
+export interface RedisRenameParams extends RedisKeyParams {
   newKey: string;
 }
 
-export interface RedisSaveParams {
-  connectionId: string;
-  key: string;
-  data: RedisValueData;
-  /** The value the user edited; the save is refused when the key has changed since. */
-  expected?: RedisValueData;
+export interface RedisSaveParams extends RedisKeyParams {
+  value: string;
+  /** The text the user edited; the save is refused when the key has changed since. */
+  expected: string;
   ttl?: number;
 }
 
-/** One granular edit inside an existing Redis collection. */
+/**
+ * One granular edit inside an existing Redis collection. `expected` is the value on screen: an edit
+ * is refused when the key holds another one by now. The `Add` edits never overwrite.
+ */
 export type RedisEdit =
-  | { op: 'hashSet'; key: string; field: string; value: string }
+  | { op: 'hashAdd'; key: string; field: string; value: string }
+  | { op: 'hashSet'; key: string; field: string; value: string; expected: string }
   | { op: 'hashDelete'; key: string; field: string }
   | { op: 'listSet'; key: string; index: number; value: string; expected: string }
   | { op: 'listPush'; key: string; value: string; position: 'head' | 'tail' }
   | { op: 'listRemove'; key: string; index: number; expected: string }
   | { op: 'setAdd'; key: string; member: string }
+  | { op: 'setReplace'; key: string; member: string; next: string }
   | { op: 'setRemove'; key: string; member: string }
-  | { op: 'zsetSet'; key: string; member: string; score: number }
+  | { op: 'zsetAdd'; key: string; member: string; score: number }
+  | { op: 'zsetSet'; key: string; member: string; score: number; expected: string }
   | { op: 'zsetRemove'; key: string; member: string };
 
 export interface ValueLookupParams {
@@ -508,20 +562,15 @@ export interface ValueLookupParams {
   limit?: number;
 }
 
-export interface RedisDuplicateParams {
-  connectionId: string;
-  key: string;
-}
-
 export interface RedisEditParams {
   connectionId: string;
+  db: number;
   edit: RedisEdit;
 }
 
 export interface RedisDatabaseInfo {
   index: number;
   keys: number;
-  current: boolean;
 }
 
 /** A key found while scanning every logical database of one server. */

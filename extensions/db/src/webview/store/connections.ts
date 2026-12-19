@@ -1,0 +1,350 @@
+import type {
+  ConnectionProfile,
+  ConnectionSummary,
+  ConnectResult,
+  DbCatalog,
+  RedisDatabaseInfo,
+  TestConnectionResult,
+} from '@lattice/protocol';
+import { DB_METHODS } from '@lattice/protocol';
+import { bridge, errorDetail } from '@lattice/ui/core';
+import { Latest, newId, plural, type DbGet, type Slice } from './core';
+import { unsavedWork } from './tabs';
+
+type Keys =
+  | 'connections'
+  | 'states'
+  | 'catalogs'
+  | 'redisDatabases'
+  | 'activeId'
+  | 'loadingId'
+  | 'catalogLoading'
+  | 'dialog'
+  | 'saving'
+  | 'setConnections'
+  | 'refreshConnections'
+  | 'selectConnection'
+  | 'connect'
+  | 'reconnect'
+  | 'disconnect'
+  | 'deleteConnection'
+  | 'setConnectionScope'
+  | 'refreshCatalog'
+  | 'refreshRedisDatabases'
+  | 'openDialog'
+  | 'newConnectionInGroup'
+  | 'closeDialog'
+  | 'setDialog'
+  | 'testDialog'
+  | 'saveDialog';
+
+export const connectionSlice: Slice<Keys> = (set, get) => {
+  /** Two callers that need the same connection share one attempt. */
+  const opening = new Map<string, Promise<boolean>>();
+  const selections = new Latest();
+
+  const open = async (id: string, reconnect: boolean): Promise<boolean> => {
+    const profile = profileOf(get, id);
+    if (!profile) {
+      get().toast('error', 'This connection no longer exists.');
+      return false;
+    }
+    set({ loadingId: id });
+    try {
+      const result = await bridge.request<ConnectResult>(DB_METHODS.connect, { id, reconnect });
+      const { state: live, catalog, redisDatabases } = result;
+      set((state) => ({
+        states: { ...state.states, [id]: live },
+        catalogs: catalog ? { ...state.catalogs, [id]: catalog } : state.catalogs,
+        redisDatabases: redisDatabases
+          ? { ...state.redisDatabases, [id]: redisDatabases }
+          : state.redisDatabases,
+      }));
+      return true;
+    } catch (error) {
+      if (reconnect) forget(id);
+      get().toast('error', `Could not connect to ${profile.name}.`, errorDetail(error));
+      return false;
+    } finally {
+      set((state) => (state.loadingId === id ? { loadingId: null } : {}));
+    }
+  };
+
+  /** Drops what was known about a connection that has ended, with its transactions. */
+  const forget = (id: string): void =>
+    set((state) => ({
+      states: without(state.states, id),
+      tabs: state.tabs.map((tab) =>
+        tab.kind === 'console' && tab.connectionId === id ? { ...tab, transactionOpen: false } : tab,
+      ),
+    }));
+
+  /** Asks before open transactions are lost. */
+  const mayEnd = async (id: string, title: string, label: string): Promise<boolean> => {
+    const open = get().tabs.filter(
+      (tab) => tab.kind === 'console' && tab.connectionId === id && tab.transactionOpen,
+    ).length;
+    if (open === 0) return true;
+    return get().confirm(title, `${plural(open, 'open transaction')} will be rolled back.`, label);
+  };
+
+  return {
+    connections: [],
+    states: {},
+    catalogs: {},
+    redisDatabases: {},
+    activeId: null,
+    loadingId: null,
+    catalogLoading: null,
+    dialog: null,
+    saving: false,
+
+    setConnections(connections) {
+      const known = new Set(connections.map((item) => item.profile.id));
+      const gone = Object.keys(get().states).filter((id) => !known.has(id));
+      for (const id of gone) forget(id);
+      set((state) => ({
+        connections,
+        activeId: state.activeId && known.has(state.activeId) ? state.activeId : null,
+      }));
+    },
+
+    async refreshConnections() {
+      try {
+        get().setConnections(await bridge.request<ConnectionSummary[]>(DB_METHODS.listConnections));
+      } catch (error) {
+        get().toast('error', 'Could not load connections.', errorDetail(error));
+      }
+    },
+
+    async selectConnection(id) {
+      // A slow server must not pull the user back after they picked another one.
+      const isLatest = selections.start('selected');
+      if (!(await get().connect(id)) || !isLatest()) return;
+      const tabs = get().tabs.filter((tab) => tab.connectionId === id);
+      const current = tabs.find((tab) => tab.id === get().activeTabId) ?? tabs[0];
+      set({ activeId: id });
+      if (current) get().activateTab(current.id);
+      else if (profileOf(get, id)?.kind === 'redis') void get().openRedis(id);
+      else get().openConsole(undefined, id);
+    },
+
+    connect(id) {
+      if (get().states[id]?.connected) return Promise.resolve(true);
+      const running = opening.get(id) ?? open(id, false).finally(() => opening.delete(id));
+      opening.set(id, running);
+      return running;
+    },
+
+    async reconnect(id) {
+      const name = profileOf(get, id)?.name ?? 'this connection';
+      if (!(await mayEnd(id, `Reconnect to “${name}”?`, 'Reconnect'))) return;
+      forget(id);
+      if (await open(id, true)) get().toast('success', `Reconnected to ${name}.`);
+    },
+
+    async disconnect(id) {
+      const name = profileOf(get, id)?.name ?? 'this connection';
+      if (!(await mayEnd(id, `Disconnect from “${name}”?`, 'Disconnect'))) return;
+      try {
+        await bridge.request(DB_METHODS.disconnect, { id });
+        forget(id);
+        get().toast('success', `Disconnected from ${name}.`);
+      } catch (error) {
+        get().toast('error', 'Could not disconnect.', errorDetail(error));
+      }
+    },
+
+    async deleteConnection(id) {
+      const profile = profileOf(get, id);
+      if (!profile) return;
+      const tabs = get().tabs.filter((tab) => tab.connectionId === id);
+      const unsaved = tabs.filter((tab) => unsavedWork(tab) !== null).length;
+      const confirmed = await get().confirm(
+        `Delete “${profile.name}”?`,
+        [
+          'The saved connection and its password are removed. The database itself is not touched.',
+          unsaved > 0 && `Unsaved work in ${plural(unsaved, 'tab')} is lost.`,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+        'Delete',
+      );
+      if (!confirmed) return;
+      try {
+        const connections = await bridge.request<ConnectionSummary[]>(DB_METHODS.deleteConnection, { id });
+        forget(id);
+        set((state) => {
+          const kept = state.tabs.filter((tab) => tab.connectionId !== id);
+          return {
+            tabs: kept,
+            activeTabId: kept.some((tab) => tab.id === state.activeTabId)
+              ? state.activeTabId
+              : (kept[0]?.id ?? null),
+          };
+        });
+        get().setConnections(connections);
+        const next = get().activeTabId;
+        if (next) get().activateTab(next);
+        get().toast('success', `Deleted “${profile.name}”.`);
+      } catch (error) {
+        get().toast('error', 'Could not delete the connection.', errorDetail(error));
+      }
+    },
+
+    async setConnectionScope(id, scope) {
+      const profile = profileOf(get, id);
+      if (!profile || (profile.scope ?? 'global') === scope) return;
+      try {
+        const result = await bridge.request<SaveResult>(DB_METHODS.saveConnection, {
+          profile: { ...profile, scope },
+        });
+        get().setConnections(result.connections);
+        get().toast(
+          'success',
+          scope === 'workspace'
+            ? 'Connection is now kept in this project.'
+            : 'Connection is now shared by all projects.',
+        );
+      } catch (error) {
+        get().toast('error', 'Could not move the connection.', errorDetail(error));
+      }
+    },
+
+    async refreshCatalog(id) {
+      if (!(await get().connect(id))) return;
+      set({ catalogLoading: id });
+      try {
+        const catalog = await bridge.request<DbCatalog>(DB_METHODS.catalog, { connectionId: id });
+        set((state) => ({ catalogs: { ...state.catalogs, [id]: catalog } }));
+      } catch (error) {
+        get().toast('error', 'Could not refresh the catalog.', errorDetail(error));
+      } finally {
+        set((state) => (state.catalogLoading === id ? { catalogLoading: null } : {}));
+      }
+    },
+
+    async refreshRedisDatabases(id) {
+      if (!(await get().connect(id))) return;
+      try {
+        const databases = await bridge.request<RedisDatabaseInfo[]>(DB_METHODS.redisDatabases, {
+          connectionId: id,
+        });
+        set((state) => ({ redisDatabases: { ...state.redisDatabases, [id]: databases } }));
+      } catch (error) {
+        get().toast('error', 'Could not read the databases.', errorDetail(error));
+      }
+    },
+
+    openDialog(profile, hasPassword = false) {
+      const initial = profile ?? blankProfile();
+      set({
+        dialog: { profile: initial, initial, password: '', hasPassword, editing: profile !== undefined },
+      });
+    },
+
+    newConnectionInGroup(groupId) {
+      const initial = { ...blankProfile(), groupId };
+      set({ dialog: { profile: initial, initial, password: '', hasPassword: false, editing: false } });
+    },
+
+    async closeDialog() {
+      const dialog = get().dialog;
+      if (!dialog) return;
+      const changed =
+        dialog.password !== '' || JSON.stringify(dialog.profile) !== JSON.stringify(dialog.initial);
+      if (changed) {
+        const discard = await get().confirm(
+          'Discard this connection?',
+          'What you entered is not saved.',
+          'Discard',
+        );
+        if (!discard) return;
+      }
+      set({ dialog: null });
+    },
+
+    setDialog(partial) {
+      // Editing the profile invalidates the previous test result.
+      const invalidate = partial.profile !== undefined || partial.password !== undefined;
+      set(({ dialog }) =>
+        dialog
+          ? { dialog: { ...dialog, ...partial, ...(invalidate && { test: undefined, testing: false }) } }
+          : {},
+      );
+    },
+
+    async testDialog() {
+      const dialog = get().dialog;
+      if (!dialog) return;
+      get().setDialog({ testing: true, test: undefined });
+      const pending = get().dialog;
+      let test: TestConnectionResult;
+      try {
+        test = await bridge.request<TestConnectionResult>(DB_METHODS.testConnection, {
+          profile: dialog.profile,
+          password: dialog.password || undefined,
+        });
+      } catch (error) {
+        test = { ok: false, message: errorDetail(error) || 'Connection failed' };
+      }
+      // A field edited while the test ran makes its result stale.
+      if (get().dialog === pending) get().setDialog({ testing: false, test });
+    },
+
+    async saveDialog(connect) {
+      const dialog = get().dialog;
+      if (!dialog || get().saving) return;
+      const { id, name } = dialog.profile;
+      if (dialog.editing && !(await mayEnd(id, `Save “${name}”?`, 'Save'))) return;
+      set({ saving: true });
+      try {
+        const result = await bridge.request<SaveResult>(DB_METHODS.saveConnection, {
+          profile: dialog.profile,
+          // An empty field leaves a stored password alone.
+          password: dialog.password || undefined,
+        });
+        get().setConnections(result.connections);
+        if (!result.connected) forget(id);
+        set({ dialog: null });
+      } catch (error) {
+        get().toast('error', 'Could not save the connection.', errorDetail(error));
+        return;
+      } finally {
+        set({ saving: false });
+      }
+      if (connect) await get().selectConnection(id);
+    },
+  };
+};
+
+interface SaveResult {
+  connections: ConnectionSummary[];
+  /** False when the change ended the live connection. */
+  connected: boolean;
+}
+
+export function profileOf(get: DbGet, id: string): ConnectionProfile | undefined {
+  return get().connections.find((item) => item.profile.id === id)?.profile;
+}
+
+function without<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const { [key]: _removed, ...rest } = record;
+  return rest;
+}
+
+function blankProfile(): ConnectionProfile {
+  return {
+    id: newId(),
+    kind: 'postgres',
+    name: 'Local PostgreSQL',
+    host: 'localhost',
+    port: 5432,
+    database: 'postgres',
+    user: 'postgres',
+    ssl: 'disable',
+    scope: 'global',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+}

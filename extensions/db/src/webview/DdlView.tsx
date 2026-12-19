@@ -1,6 +1,5 @@
 import { CodeEditor, Icon, IconButton } from '@lattice/ui';
-import type { DdlTab } from './store';
-import { useDb } from './store';
+import { useDb, type DdlTab } from './store';
 
 export function DdlView({ tab }: { tab: DdlTab }) {
   return (
@@ -8,7 +7,7 @@ export function DdlView({ tab }: { tab: DdlTab }) {
       <div className="db-table-toolbar">
         <Icon name="code" size={13} />
         <span className="db-console-title">
-          {tab.schema}.{tab.table} — DDL
+          {tab.schema}.{tab.table}
         </span>
         <span className="grow" />
         {tab.loading && <span className="lat-spinner small" />}
@@ -16,7 +15,7 @@ export function DdlView({ tab }: { tab: DdlTab }) {
         <IconButton
           icon="table"
           label="Open data"
-          onClick={() => void useDb.getState().openTable(tab.schema, tab.table)}
+          onClick={() => useDb.getState().openTable(tab.connectionId, tab.schema, tab.table)}
         />
       </div>
       <CodeEditor value={tab.sql} readOnly language="sql" ariaLabel="DDL" />

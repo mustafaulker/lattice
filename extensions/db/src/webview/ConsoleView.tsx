@@ -12,27 +12,21 @@ import {
   IconButton,
   SplitPane,
   bridge,
+  errorDetail,
   formatShortcut,
   usePersistentState,
   type CodeEditorHandle,
   type MenuEntry,
 } from '@lattice/ui';
-import type { ConsoleTab } from './store';
-import { useDb } from './store';
+import { useCatalog, useDb, type ConsoleTab } from './store';
 import { ResultsGrid } from './ResultsGrid';
 
 const RUN_KEYS = formatShortcut('Mod+Enter');
 const EXPLAIN_KEYS = formatShortcut('Mod+Shift+Enter');
 
 export function ConsoleView({ tab }: { tab: ConsoleTab }) {
-  const catalog = useDb((state) => state.catalog);
-  const connections = useDb((state) => state.connections);
-  const activeId = useDb((state) => state.activeId);
+  const catalog = useCatalog(tab.connectionId);
   const editorRef = useRef<CodeEditorHandle>(null);
-  const owner = connections.find((item) => item.profile.id === tab.connectionId)?.profile;
-  // The toolbar pill names the active connection; this tab only needs its own
-  // label when it was opened on another one.
-  const foreignTab = owner && tab.connectionId !== activeId;
 
   const schema = useMemo<SQLNamespace>(() => {
     const result: Record<string, Record<string, string[]>> = {};
@@ -57,13 +51,14 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
   // screen and only that one runs — never the whole console unless asked.
   const runAtCursor = (explain = false): void => {
     const editor = editorRef.current;
-    if (!editor) return void useDb.getState().runConsole(tab.id, tab.sql || undefined, explain);
+    if (!editor) return;
+    const sql = editor.getValue();
     const chosen = editor.getSelection();
     if (chosen.trim()) return void useDb.getState().runConsole(tab.id, chosen, explain);
-    const statement = statementAtOffset(tab.sql, editor.getCursor());
+    const statement = statementAtOffset(sql, editor.getCursor());
     if (!statement) {
       // Empty console: let the store answer with its "write a statement" hint.
-      return void useDb.getState().runConsole(tab.id, tab.sql || undefined, explain);
+      return void useDb.getState().runConsole(tab.id, sql, explain);
     }
     // Selecting is feedback for a mouse run; from the keyboard it would leave a
     // live selection that the next keypress overwrites.
@@ -74,7 +69,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
     // A selection still wins here: running everything must not execute a
     // statement the user deliberately narrowed away from.
     const chosen = editorRef.current?.getSelection() ?? '';
-    void useDb.getState().runConsole(tab.id, (chosen.trim() ? chosen : tab.sql) || undefined, explain);
+    void useDb.getState().runConsole(tab.id, chosen.trim() ? chosen : currentSql(), explain);
   };
   const run = (): void => {
     if (runMode === 'all') runAll();
@@ -227,18 +222,6 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
             <span className="lat-spinner small" /> Running…
           </span>
         )}
-        {foreignTab && owner && (
-          <span className="db-console-scope" title={`${owner.host}:${owner.port}/${owner.database ?? ''}`}>
-            <Icon name={owner.kind === 'redis' ? 'layers' : 'database'} size={12} />
-            <span className="db-console-name">{owner.name}</span>
-            {owner.database && (
-              <>
-                <span className="db-console-dot">·</span>
-                <span className="db-console-db">{owner.database}</span>
-              </>
-            )}
-          </span>
-        )}
         <span className="db-editor-hint">
           <kbd>{RUN_KEYS}</kbd> Run
           <span className="sep" />
@@ -311,7 +294,9 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
             {result ? (
               result.columns.length > 0 ? (
                 <ResultsGrid
+                  key={`${tab.runId}:${tab.resultIndex}`}
                   result={result}
+                  fetching={tab.fetching}
                   onFetchMore={result.resultId ? () => void useDb.getState().fetchMore(tab.id) : undefined}
                   onExport={(format) => void exportResult(result, format)}
                   onCopy={(text) => void useDb.getState().copy(text)}
@@ -324,6 +309,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
                     {result.rowCount > 0 ? ` · ${result.rowCount} rows affected` : ''}
                   </span>
                   <span className="lat-faint">{result.durationMs} ms</span>
+                  {result.notices.length > 0 && <Notices lines={result.notices} />}
                 </div>
               )
             ) : (
@@ -342,6 +328,11 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
   );
 }
 
+/** What the server said on the side, such as RAISE NOTICE. */
+function Notices({ lines }: { lines: string[] }) {
+  return <pre className="db-notices">{lines.join('\n')}</pre>;
+}
+
 async function exportResult(result: QueryResult, format: 'csv' | 'json' | 'sql'): Promise<void> {
   try {
     const response = await bridge.request<{ ok: boolean }>(DB_METHODS.exportData, {
@@ -353,8 +344,6 @@ async function exportResult(result: QueryResult, format: 'csv' | 'json' | 'sql')
     if (!response.ok) return;
     useDb.getState().toast('success', 'Result exported.');
   } catch (error) {
-    useDb
-      .getState()
-      .toast('error', 'Could not export the result.', error instanceof Error ? error.message : String(error));
+    useDb.getState().toast('error', 'Could not export the result.', errorDetail(error));
   }
 }

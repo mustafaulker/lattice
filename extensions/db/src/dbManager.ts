@@ -18,7 +18,6 @@ import type {
   RedisCommandParams,
   RedisCommandResult,
   RedisDatabaseInfo,
-  RedisDuplicateParams,
   RedisEditParams,
   RedisKeyParams,
   RedisRenameParams,
@@ -27,7 +26,6 @@ import type {
   RedisScanResult,
   RedisSearchAllParams,
   RedisSearchAllResult,
-  RedisSelectParams,
   RedisTtlParams,
   RedisValue,
   TableDataParams,
@@ -35,6 +33,7 @@ import type {
   TestConnectionResult,
   ValueLookupParams,
 } from '@lattice/protocol';
+import { redactPasswords } from '@lattice/protocol';
 import { ConnectionStore } from './connectionStore';
 import type { PgService } from './pgService';
 import type { RedisService } from './redisService';
@@ -93,10 +92,7 @@ export class DbManager {
 
   async connect(id: string): Promise<ConnectionState> {
     const existing = this.services.get(id);
-    if (existing) {
-      if (!isPg(existing)) await existing.ensureOpen();
-      return this.state(existing);
-    }
+    if (existing) return this.state(existing);
     // A second click while the first is still connecting must not open a second pool.
     const pending = this.connecting.get(id) ?? this.open(id).finally(() => this.connecting.delete(id));
     this.connecting.set(id, pending);
@@ -139,7 +135,7 @@ export class DbManager {
       id: service.profile.id,
       connected: true,
       serverVersion: this.versions.get(service.profile.id),
-      currentDatabase: isPg(service) ? service.profile.database : `db${service.database}`,
+      currentDatabase: isPg(service) ? service.profile.database : `db${service.defaultDatabase}`,
     };
   }
 
@@ -158,10 +154,9 @@ export class DbManager {
     return service;
   }
 
-  private async redis(id: string): Promise<RedisService> {
+  private redis(id: string): RedisService {
     const service = this.activeService(id);
     if (isPg(service)) throw new Error('This is not a Redis connection.');
-    await service.ensureOpen();
     return service;
   }
 
@@ -182,7 +177,7 @@ export class DbManager {
       await this.recordHistory({
         id: crypto.randomUUID(),
         connectionId: params.connectionId,
-        sql: params.sql,
+        sql: redactPasswords(params.sql),
         startedAt: started,
         durationMs: result.durationMs,
         rowCount: result.results.reduce((sum, item) => sum + item.rowCount, 0),
@@ -194,7 +189,7 @@ export class DbManager {
       await this.recordHistory({
         id: crypto.randomUUID(),
         connectionId: params.connectionId,
-        sql: params.sql,
+        sql: redactPasswords(params.sql),
         startedAt: started,
         durationMs,
         rowCount: 0,
@@ -202,7 +197,7 @@ export class DbManager {
       });
       const service = this.services.get(params.connectionId);
       return {
-        results: [],
+        results: (error as { results?: QueryResult[] }).results ?? [],
         durationMs,
         error: message,
         transactionOpen: !!service && isPg(service) && service.transactionOpen(params.sessionId),
@@ -318,52 +313,48 @@ export class DbManager {
   }
 
   async redisScan(params: RedisScanParams): Promise<RedisScanResult> {
-    return (await this.redis(params.connectionId)).scan(params);
+    return this.redis(params.connectionId).scan(params);
   }
 
   async redisSearchAll(params: RedisSearchAllParams): Promise<RedisSearchAllResult> {
-    return (await this.redis(params.connectionId)).searchAllKeys(params.match, params.limit);
-  }
-
-  async redisSelect(params: RedisSelectParams): Promise<RedisDatabaseInfo[]> {
-    return (await this.redis(params.connectionId)).selectDatabase(params.db);
+    return this.redis(params.connectionId).searchAllKeys(params.match, params.limit);
   }
 
   async redisDatabases(id: string): Promise<RedisDatabaseInfo[]> {
-    return (await this.redis(id)).databases();
+    return this.redis(id).databases();
   }
 
-  async redisValue(params: { connectionId: string; key: string }): Promise<RedisValue> {
-    return (await this.redis(params.connectionId)).value(params.key);
+  async redisValue(params: RedisKeyParams): Promise<RedisValue> {
+    return this.redis(params.connectionId).value(params.db, params.key);
   }
 
   async redisCommand(params: RedisCommandParams): Promise<RedisCommandResult> {
-    return (await this.redis(params.connectionId)).command(params.argv);
+    return this.redis(params.connectionId).command(params.argv, params.db);
   }
 
   async redisSetTtl(params: RedisTtlParams): Promise<void> {
-    return (await this.redis(params.connectionId)).setTtl(params.key, params.ttl);
+    return this.redis(params.connectionId).setTtl(params.db, params.key, params.ttl);
   }
 
   async redisDelete(params: RedisKeyParams): Promise<void> {
-    return (await this.redis(params.connectionId)).delete(params.key);
+    return this.redis(params.connectionId).delete(params.db, params.key);
   }
 
   async redisRename(params: RedisRenameParams): Promise<void> {
-    return (await this.redis(params.connectionId)).rename(params.key, params.newKey);
+    return this.redis(params.connectionId).rename(params.db, params.key, params.newKey);
   }
 
   async redisSave(params: RedisSaveParams): Promise<void> {
-    return (await this.redis(params.connectionId)).saveValue(
-      params.key,
-      params.data,
-      params.ttl,
-      params.expected,
-    );
+    const { db, key, value, expected, ttl } = params;
+    return this.redis(params.connectionId).saveString(db, key, value, expected, ttl);
   }
 
-  async redisDuplicate(params: RedisDuplicateParams): Promise<string> {
-    return (await this.redis(params.connectionId)).duplicate(params.key);
+  async redisDuplicate(params: RedisKeyParams): Promise<string> {
+    return this.redis(params.connectionId).duplicate(params.db, params.key);
+  }
+
+  async redisEdit(params: RedisEditParams): Promise<void> {
+    return this.redis(params.connectionId).edit(params.db, params.edit);
   }
 
   async lookupValues(params: ValueLookupParams): Promise<string[]> {
@@ -372,18 +363,21 @@ export class DbManager {
     return service.values(params);
   }
 
-  async redisEdit(params: RedisEditParams): Promise<void> {
-    return (await this.redis(params.connectionId)).edit(params.edit);
-  }
-
   async disposeAll(): Promise<void> {
     await Promise.all([...this.services.values()].map((service) => service.dispose().catch(() => undefined)));
     this.services.clear();
   }
 
-  private async recordHistory(entry: QueryHistoryEntry): Promise<void> {
-    const entries = await this.store.getHistory<QueryHistoryEntry>();
-    const next = [entry, ...entries].slice(0, this.historyLimit);
-    await this.store.setHistory(next);
+  private historyWrite: Promise<void> = Promise.resolve();
+
+  /** One write at a time: two consoles finishing together would drop an entry. */
+  private recordHistory(entry: QueryHistoryEntry): Promise<void> {
+    this.historyWrite = this.historyWrite
+      .then(async () => {
+        const entries = await this.store.getHistory<QueryHistoryEntry>();
+        await this.store.setHistory([entry, ...entries].slice(0, this.historyLimit));
+      })
+      .catch(() => undefined);
+    return this.historyWrite;
   }
 }

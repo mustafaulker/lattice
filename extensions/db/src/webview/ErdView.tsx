@@ -1,8 +1,7 @@
 import { useMemo, useRef, useState, type WheelEvent } from 'react';
 import type { DbTable } from '@lattice/protocol';
 import { EmptyState } from '@lattice/ui/core';
-import type { ErdTab } from './store';
-import { useDb } from './store';
+import { useCatalog, useDb, type ErdTab } from './store';
 
 interface ErdNode {
   table: DbTable;
@@ -31,7 +30,7 @@ function tableKey(schema: string, name: string): string {
 }
 
 export function ErdView({ tab }: { tab: ErdTab }) {
-  const catalog = useDb((state) => state.catalog);
+  const catalog = useCatalog(tab.connectionId);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 24, y: 24 });
   const drag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
@@ -163,7 +162,7 @@ export function ErdView({ tab }: { tab: ErdTab }) {
               key={tableKey(node.table.schema, node.table.name)}
               className="erd-node"
               transform={`translate(${node.x} ${node.y})`}
-              onClick={() => void useDb.getState().openTable(node.table.schema, node.table.name)}
+              onClick={() => useDb.getState().openTable(tab.connectionId, node.table.schema, node.table.name)}
             >
               <rect className="erd-node-box" width={node.width} height={node.height} rx={8} />
               <text className="erd-node-title" x={12} y={20}>

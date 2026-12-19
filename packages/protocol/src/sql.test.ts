@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { quoteIdent, returnsRows, splitSqlStatements, statementAtOffset } from './sql';
+import { quoteIdent, redactPasswords, returnsRows, splitSqlStatements, statementAtOffset } from './sql';
 
 describe('splitSqlStatements', () => {
   it('splits simple statements and trims the terminator', () => {
@@ -89,6 +89,19 @@ describe('returnsRows', () => {
       'explain select 1',
     ])
       expect(returnsRows(sql), sql).toBe(false);
+  });
+});
+
+describe('redactPasswords', () => {
+  it('hides passwords of role and server statements only', () => {
+    expect(redactPasswords("select 1; alter role app with password 'it''s';")).toBe(
+      'select 1; alter role app with password <hidden>;',
+    );
+    expect(redactPasswords("create subscription s connection 'host=a password=pw dbname=b'")).toBe(
+      "create subscription s connection 'host=a password=<hidden> dbname=b'",
+    );
+    const plain = "update users set password = 'x' where id = 1";
+    expect(redactPasswords(plain)).toBe(plain);
   });
 });
 

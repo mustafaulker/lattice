@@ -5,11 +5,12 @@ import { GROUP_ICONS } from './GroupDialog';
 
 export function ConnectionDialog() {
   const dialog = useDb((state) => state.dialog);
-  const busy = useDb((state) => state.busy === 'save-connection');
+  const busy = useDb((state) => state.saving);
   const groups = useDb((state) => state.groups);
   const workspace = useDb((state) => state.workspace);
 
-  useEscapeKey(Boolean(dialog), () => useDb.getState().closeDialog());
+  const close = () => void useDb.getState().closeDialog();
+  useEscapeKey(Boolean(dialog), close);
 
   if (!dialog) return null;
   const { profile, password, hasPassword, editing, test, testing } = dialog;
@@ -39,7 +40,7 @@ export function ConnectionDialog() {
     <div
       className="db-modal-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) useDb.getState().closeDialog();
+        if (event.target === event.currentTarget) close();
       }}
     >
       <div className="db-modal" role="dialog" aria-modal="true" aria-label="Connection settings">
@@ -51,7 +52,7 @@ export function ConnectionDialog() {
             type="button"
             className="lat-iconbtn"
             title="Close the dialog"
-            onClick={() => useDb.getState().closeDialog()}
+            onClick={close}
             aria-label="Close"
           >
             <Icon name="close" size={12} />
@@ -185,7 +186,8 @@ export function ConnectionDialog() {
                     onChange={(event) => update({ ssl: event.target.value as ConnectionProfile['ssl'] })}
                   >
                     <option value="disable">Disable</option>
-                    <option value="prefer">Prefer / require</option>
+                    <option value="prefer">Prefer</option>
+                    <option value="require">Require</option>
                     <option value="verify-full">Verify full (CA)</option>
                   </select>
                 </label>
@@ -334,7 +336,7 @@ export function ConnectionDialog() {
             {testing ? 'Testing…' : 'Test Connection'}
           </Button>
           <span className="grow" />
-          <Button title="Close without saving" onClick={() => useDb.getState().closeDialog()}>
+          <Button title="Close without saving" onClick={close}>
             Cancel
           </Button>
           <Button

@@ -576,9 +576,19 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   padding: 10px 12px;
   color: var(--lat-fg-dim);
   font-size: var(--lat-meta-size);
+}
+
+.db-notices {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--lat-fg-dim);
+  font-family: var(--lat-mono);
+  font-size: var(--lat-mono-meta);
+  white-space: pre-wrap;
 }
 
 .db-output .lat-icon {
@@ -754,6 +764,16 @@
 .db-row-pending {
   background: color-mix(in srgb, var(--lat-yellow) 8%, transparent);
   box-shadow: inset 2px 0 0 var(--lat-yellow);
+}
+
+.db-row-delete {
+  background: color-mix(in srgb, var(--lat-red) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--lat-red);
+  color: var(--lat-fg-faint);
+}
+
+.db-row-delete .cell {
+  text-decoration: line-through;
 }
 
 .db-pending-status {
@@ -1624,6 +1644,14 @@
     box-shadow var(--lat-fast) var(--lat-ease);
 }
 
+textarea.db-kv-input {
+  height: auto;
+  min-height: 24px;
+  padding-block: 4px;
+  line-height: 1.35;
+  resize: none;
+}
+
 .db-kv-input:hover {
   background: var(--lat-bg-hover);
 }
@@ -1782,6 +1810,22 @@
   min-width: 0;
   border-color: transparent;
   background: transparent;
+}
+
+.db-cell-edit:has(textarea) {
+  bottom: auto;
+  align-items: flex-start;
+  min-height: calc(100% + 2px);
+  padding-top: 1px;
+}
+
+.db-cell-edit textarea.db-cell-input {
+  height: auto;
+  min-height: 22px;
+  padding-block: 3px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  resize: none;
 }
 
 .db-cell-edit .db-cell-input:focus-visible {

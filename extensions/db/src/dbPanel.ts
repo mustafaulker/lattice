@@ -14,7 +14,14 @@ import type {
   EditRequest,
   ExportParams,
   QueryColumn,
-  RedisValueData,
+  RedisCommandParams,
+  RedisEditParams,
+  RedisKeyParams,
+  RedisRenameParams,
+  RedisSaveParams,
+  RedisTtlParams,
+  ConnectResult,
+  DbSession,
   SaveConnectionParams,
   TableDataParams,
   ToHost,
@@ -27,9 +34,9 @@ import { DbManager } from './dbManager';
 import { getWebviewHtml } from './webviewAssets';
 
 export class DbPanel {
+  static readonly viewType = 'lattice.db';
   static current: DbPanel | undefined;
 
-  private readonly panel: vscode.WebviewPanel;
   private disposed = false;
 
   static show(context: vscode.ExtensionContext, store: ConnectionStore, manager: DbManager): DbPanel {
@@ -37,31 +44,41 @@ export class DbPanel {
       DbPanel.current.reveal();
       return DbPanel.current;
     }
-    DbPanel.current = new DbPanel(context, store, manager);
+    const panel = vscode.window.createWebviewPanel(
+      DbPanel.viewType,
+      'Lattice Database',
+      vscode.ViewColumn.Active,
+      { retainContextWhenHidden: true, enableFindWidget: false },
+    );
+    return DbPanel.attach(panel, context, store, manager);
+  }
+
+  /** Takes over a panel, either a new one or one the editor brought back after a restart. */
+  static attach(
+    panel: vscode.WebviewPanel,
+    context: vscode.ExtensionContext,
+    store: ConnectionStore,
+    manager: DbManager,
+  ): DbPanel {
+    DbPanel.current = new DbPanel(panel, context, store, manager);
     return DbPanel.current;
   }
 
   private constructor(
+    private readonly panel: vscode.WebviewPanel,
     private readonly context: vscode.ExtensionContext,
     private readonly store: ConnectionStore,
     private readonly manager: DbManager,
   ) {
-    this.panel = vscode.window.createWebviewPanel(
-      'lattice.db',
-      'Lattice Database',
-      vscode.ViewColumn.Active,
-      {
-        enableScripts: true,
-        retainContextWhenHidden: true,
-        enableFindWidget: false,
-        localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'dist', 'webview')],
-      },
-    );
+    this.panel.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [vscode.Uri.joinPath(context.extensionUri, 'dist', 'webview')],
+    };
     this.panel.iconPath = vscode.Uri.joinPath(context.extensionUri, 'media', 'icon.png');
     this.panel.webview.html = getWebviewHtml(this.panel.webview, context.extensionUri, 'Lattice Database');
     this.panel.onDidDispose(() => {
       this.disposed = true;
-      DbPanel.current = undefined;
+      if (DbPanel.current === this) DbPanel.current = undefined;
       void this.manager.closeSessions();
     });
     this.panel.webview.onDidReceiveMessage((message: ToHost) => void this.onMessage(message));
@@ -117,6 +134,7 @@ export class DbPanel {
       lastConnectionId: this.store.lastConnectionId,
       version: this.context.extension.packageJSON.version,
       saved: this.store.savedQueries(),
+      session: this.store.session(),
       workspace: vscode.workspace.workspaceFolders?.[0]?.name,
       config: readConfig(),
     };
@@ -149,7 +167,10 @@ export class DbPanel {
         if (needsReconnect && this.manager.connectionState(profile.id).connected) {
           await this.manager.disconnect(profile.id);
         }
-        return this.store.summaries();
+        return {
+          connections: await this.store.summaries(),
+          connected: this.manager.connectionState(profile.id).connected,
+        };
       }
       case DB_METHODS.deleteConnection: {
         const id = String(p.id);
@@ -162,13 +183,15 @@ export class DbPanel {
         return this.manager.testConnection(input.profile, input.password ?? undefined);
       }
       case DB_METHODS.connect: {
-        const state = await this.manager.connect((p as unknown as ConnectParams).id);
+        const { id, reconnect } = p as unknown as ConnectParams;
+        if (reconnect) await this.manager.disconnect(id);
+        const state = await this.manager.connect(id);
         const profile = this.store.get(state.id);
         return {
           state,
           catalog: profile?.kind === 'postgres' ? await this.manager.catalog(state.id) : undefined,
           redisDatabases: profile?.kind === 'redis' ? await this.manager.redisDatabases(state.id) : undefined,
-        };
+        } satisfies ConnectResult;
       }
       case DB_METHODS.disconnect:
         await this.manager.disconnect(String(p.id));
@@ -218,6 +241,9 @@ export class DbPanel {
           sessionId: String(p.sessionId),
         });
         return { ok: true };
+      case DB_METHODS.saveSession:
+        await this.store.setSession(p as unknown as DbSession);
+        return { ok: true };
       case DB_METHODS.tableData:
         return this.manager.tableData(p as unknown as TableDataParams);
       case DB_METHODS.search:
@@ -233,7 +259,7 @@ export class DbPanel {
             'The session is killed immediately and its client sees a connection error.',
             'Terminate',
           );
-          if (!confirmed) return { ok: false, message: 'Cancelled by the user.' };
+          if (!confirmed) return { ok: false, message: '' };
         }
         return this.manager.cancelSession(String(p.connectionId), pid, terminate);
       }
@@ -307,6 +333,7 @@ export class DbPanel {
           match: p.match === undefined ? undefined : String(p.match),
           type: p.type === undefined ? undefined : String(p.type),
           count: Number(p.count ?? 500),
+          db: Number(p.db ?? 0),
         });
       case DB_METHODS.redisSearchAll:
         return this.manager.redisSearchAll({
@@ -314,50 +341,45 @@ export class DbPanel {
           match: String(p.match ?? '*'),
           limit: Number(p.limit ?? 200),
         });
-      case DB_METHODS.redisSelect:
-        return this.manager.redisSelect({
-          connectionId: String(p.connectionId),
-          db: Number(p.db),
-        });
       case DB_METHODS.redisDatabases:
         return this.manager.redisDatabases(String(p.connectionId));
       case DB_METHODS.redisValue:
-        return this.manager.redisValue({
-          connectionId: String(p.connectionId),
-          key: String(p.key),
-        });
+        return this.manager.redisValue(p as unknown as RedisKeyParams);
       case DB_METHODS.redisCommand:
-        return this.manager.redisCommand({
-          connectionId: String(p.connectionId),
-          argv: (p.argv as string[]) ?? [],
-        });
+        return this.manager.redisCommand(p as unknown as RedisCommandParams);
       case DB_METHODS.redisSetTtl:
-        await this.manager.redisSetTtl({
-          connectionId: String(p.connectionId),
-          key: String(p.key),
-          ttl: Number(p.ttl),
-        });
+        await this.manager.redisSetTtl(p as unknown as RedisTtlParams);
         return { ok: true };
       case DB_METHODS.redisDelete: {
+        const key = p as unknown as RedisKeyParams;
         const confirmed = await this.confirm(
-          `Delete key “${String(p.key)}”?`,
-          'The key will be removed from Redis immediately.',
+          `Delete key “${key.key}”?`,
+          `It is removed from db${key.db} at once and cannot be restored.`,
           'Delete',
         );
         if (!confirmed) return { ok: false };
-        await this.manager.redisDelete({
-          connectionId: String(p.connectionId),
-          key: String(p.key),
-        });
+        await this.manager.redisDelete(key);
         return { ok: true };
       }
       case DB_METHODS.redisRename:
-        await this.manager.redisRename({
-          connectionId: String(p.connectionId),
-          key: String(p.key),
-          newKey: String(p.newKey),
-        });
+        await this.manager.redisRename(p as unknown as RedisRenameParams);
         return { ok: true };
+      case DB_METHODS.redisDuplicate:
+        return this.manager.redisDuplicate(p as unknown as RedisKeyParams);
+      case DB_METHODS.redisEdit:
+        await this.manager.redisEdit(p as unknown as RedisEditParams);
+        return { ok: true };
+      case DB_METHODS.redisSaveValue: {
+        const params = p as unknown as RedisSaveParams;
+        const confirmed = await this.confirm(
+          `Save “${params.key}”?`,
+          `The current value in db${params.db} is replaced.`,
+          'Save',
+        );
+        if (!confirmed) return { ok: false };
+        await this.manager.redisSave(params);
+        return { ok: true };
+      }
       case DB_METHODS.copy:
         await vscode.env.clipboard.writeText(String(p.text ?? ''));
         return { ok: true };
@@ -375,34 +397,6 @@ export class DbPanel {
           String(p.detail ?? ''),
           String(p.confirmLabel ?? 'Confirm'),
         );
-      case DB_METHODS.redisDuplicate:
-        return this.manager.redisDuplicate({
-          connectionId: String(p.connectionId),
-          key: String(p.key),
-        });
-      case DB_METHODS.redisEdit: {
-        await this.manager.redisEdit({
-          connectionId: String(p.connectionId),
-          edit: p.edit as never,
-        });
-        return { ok: true };
-      }
-      case DB_METHODS.redisSaveValue: {
-        const confirmed = await this.confirm(
-          'Save this key?',
-          'The current value will be replaced (DEL followed by the new value).',
-          'Save',
-        );
-        if (!confirmed) return { ok: false };
-        await this.manager.redisSave({
-          connectionId: String(p.connectionId),
-          key: String(p.key),
-          data: p.data as RedisValueData,
-          expected: p.expected as RedisValueData | undefined,
-          ttl: p.ttl === undefined ? undefined : Number(p.ttl),
-        });
-        return { ok: true };
-      }
       default:
         throw new Error(`Unknown method: ${method}`);
     }
@@ -486,6 +480,8 @@ function connectionTargetChanged(before: ConnectionProfile, after: ConnectionPro
 function toCsv(columns: QueryColumn[], rows: (string | null)[][]): string {
   const escape = (value: string | null): string => {
     if (value === null) return '';
+    // As in COPY, quotes tell an empty string from NULL.
+    if (value === '') return '""';
     // Neutralise spreadsheet formulas while keeping the value readable.
     const formula = /^[=+@\t\r]/.test(value) || (value.startsWith('-') && !/^-?\d+(\.\d+)?$/.test(value));
     const safe = formula ? `'${value}` : value;

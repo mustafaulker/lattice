@@ -24,6 +24,7 @@ import {
   type ImportCandidate,
   type ImportResult,
   type PgAdminRow,
+  type PgpassEntry,
 } from './importSources';
 
 const execFileAsync = promisify(execFile);
@@ -136,6 +137,16 @@ export async function importConnections(store: ConnectionStore, onImported: () =
   report({ imported, withoutPassword, duplicates: duplicates.length, skipped: read.skipped, failures });
 }
 
+/** The password file of psql and the other PostgreSQL tools. */
+async function readPgpass(): Promise<PgpassEntry[]> {
+  const path =
+    process.env.PGPASSFILE ||
+    (process.platform === 'win32' && process.env.APPDATA
+      ? join(process.env.APPDATA, 'postgresql', 'pgpass.conf')
+      : join(homedir(), '.pgpass'));
+  return parsePgpass(await readText(path));
+}
+
 /** Where this client's own files sit, for a QuickPick hint. */
 async function detectSources(): Promise<Record<SourceId, string>> {
   const [pgAdmin, jetbrains, ardm, resp, redisinsight] = await Promise.all([
@@ -193,7 +204,7 @@ async function readPgAdmin(): Promise<ImportResult> {
       ? fromPgAdminServersJson(await fs.readFile(file, 'utf8'))
       : await readPgAdminDatabase(file);
   }
-  const entries = parsePgpass(await readText(join(homedir(), '.pgpass')));
+  const entries = await readPgpass();
   return { ...result, candidates: withPgpass(result.candidates, entries) };
 }
 
@@ -212,7 +223,7 @@ async function readJetBrains(): Promise<ImportResult> {
     if (files.length === 0) return { candidates: [], skipped: [] };
   }
   const result: ImportResult = { candidates: [], skipped: [] };
-  const entries = parsePgpass(await readText(join(homedir(), '.pgpass')));
+  const entries = await readPgpass();
   for (const file of files) {
     const text = await readText(file);
     if (!text) continue;

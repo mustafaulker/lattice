@@ -38,6 +38,12 @@ export function activate(context: vscode.ExtensionContext): void {
       manager?.setConnectTimeout(config.connectTimeoutMs);
       DbPanel.current?.postConfig();
     }),
+    vscode.window.registerWebviewPanelSerializer(DbPanel.viewType, {
+      deserializeWebviewPanel: async (panel) => {
+        if (DbPanel.current) panel.dispose();
+        else DbPanel.attach(panel, context, store, manager!);
+      },
+    }),
     vscode.commands.registerCommand('lattice.db.open', () => open()),
     vscode.commands.registerCommand('lattice.db.newConnection', () => {
       open().postEvent('db/newConnection');

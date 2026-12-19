@@ -155,6 +155,12 @@ describe.skipIf(!enabled)('PgService against a real PostgreSQL container', () =>
     const numeric = await service!.search({ query: '120.50' });
     expect(numeric.hits.some((item) => item.table === 'orders')).toBe(false);
 
+    // Beyond 2^53 a JSON number would be rounded, and the key would open another row.
+    await service!.pool.query("insert into public.customers values (9007199254740993, 'big@example.com')");
+    const big = await service!.search({ query: 'big@example' });
+    await service!.pool.query('delete from public.customers where id > 1000');
+    expect(big.hits[0]).toMatchObject({ key: { id: '9007199254740993' }, value: 'big@example.com' });
+
     const short = await service!.search({ query: 'g' });
     expect(short.hits).toEqual([]);
   });
@@ -345,7 +351,84 @@ describe.skipIf(!enabled)('PgService against a real PostgreSQL container', () =>
   it('refuses a save that would change nothing', async () => {
     await expect(
       service!.submitEdits({ ...orderEdit, edits: [{ kind: 'delete', rowId: '["999"]' }] }),
-    ).rejects.toThrow(/no longer exists/);
+    ).rejects.toThrow(/changed or deleted/);
+  });
+
+  it('keeps settings and temporary tables inside their console', async () => {
+    const run = (sessionId: string, sql: string) =>
+      service!.execute({ connectionId: profile!.id, sessionId, sql });
+    await run('own', "set search_path = 'information_schema'; create temp table scratch as select 1 as n");
+    const own = await run('own', 'show search_path');
+    expect(own.results[0]!.rows[0]![0]).toContain('information_schema');
+    expect((await run('own', 'select n from scratch')).results[0]!.rows).toEqual([['1']]);
+    const other = await run('other', 'show search_path');
+    expect(other.results[0]!.rows[0]![0]).not.toContain('information_schema');
+
+    // A silent reconnect would run the next statement with other settings.
+    const pid = (await run('own', 'select pg_backend_pid()::text')).results[0]!.rows[0]![0];
+    await service!.pool.query('select pg_terminate_backend($1)', [pid]);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await expect(run('own', 'select 1')).rejects.toThrow(/session settings/);
+    expect((await run('own', 'select 1')).results[0]!.rows).toEqual([['1']]);
+  });
+
+  it('stops a script between its statements', async () => {
+    const run = service!.execute({
+      connectionId: profile!.id,
+      sessionId: 'stop',
+      sql: 'select pg_sleep(30); delete from public.orders',
+    });
+    const stopped = expect(run).rejects.toThrow(/cancel/);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await service!.cancel('stop');
+    await stopped;
+    expect(await countOrders()).toBe('4');
+  });
+
+  it('refuses to overwrite a value that has changed since it was loaded', async () => {
+    const edit = (original: string, next: string) =>
+      service!.submitEdits({
+        ...orderEdit,
+        edits: [{ kind: 'update', rowId: '["1"]', changes: { total: next }, original: { total: original } }],
+      });
+    await edit('120.50', '121.50');
+    await expect(edit('120.50', '1.00')).rejects.toThrow(/changed or deleted/);
+    await edit('121.50', '120.50');
+  });
+
+  it('recognizes an unchanged value of any type', async () => {
+    await service!.pool.query(`
+      drop table if exists public.kinds; drop domain if exists public.flag;
+      create domain public.flag as boolean;
+      create table public.kinds (id int primary key, code char(6), ip inet, net cidr, ok boolean, mark public.flag,
+        at timestamptz, day date, span interval, price money, ratio float8, exact numeric, doc json, docb jsonb,
+        raw bytea, tags text[], place point, note text, empty text, missing text, word text, area xml);
+      insert into public.kinds values (1, 'ab', '10.0.0.1', '10.0.0.0/8', true, false, '2026-01-02 03:04:05.678901+00',
+        '2026-01-02', '1 day 02:03:04', 12.5, 0.1, 1.500, '{"a" :  1}', '{"a":1}', '\\xdeadbeef', '{a,"b c"}',
+        '(1,2)', E'line\r\nnext', '', null, 'true', '<a/>')`);
+    const page = { connectionId: profile!.id, schema: 'public', table: 'kinds' };
+    const loaded = await service!.tableData(page);
+    const original = Object.fromEntries(
+      loaded.columns.map((column, index) => [column.name, loaded.rows[0]![index]!]),
+    );
+    const result = await service!.submitEdits({
+      ...page,
+      pkColumns: ['id'],
+      edits: [{ kind: 'update', rowId: loaded.rowIds[0]!, changes: original, original }],
+    });
+    expect(result.updated).toBe(1);
+    expect((await service!.tableData(page)).rows).toEqual(loaded.rows);
+  });
+
+  it('never changes several rows through one key', async () => {
+    await service!.pool.query(`
+      drop table if exists public.parent cascade;
+      create table public.parent (id int primary key, name text);
+      create table public.child () inherits (public.parent);
+      insert into public.parent values (1, 'parent'); insert into public.child values (1, 'child')`);
+    await expect(
+      service!.submitEdits({ ...orderEdit, table: 'parent', edits: [{ kind: 'delete', rowId: '["1"]' }] }),
+    ).rejects.toThrow(/more than one row/);
   });
 
   it('pages a result set with a server-side cursor', async () => {

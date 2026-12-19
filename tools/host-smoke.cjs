@@ -247,6 +247,7 @@ const vscode = {
       return item;
     },
     createOutputChannel: () => ({ appendLine() {}, dispose() {} }),
+    registerWebviewPanelSerializer: () => ({ dispose() {} }),
     createWebviewPanel: fakeWebviewPanel,
     onDidChangeActiveColorTheme: () => ({ dispose() {} }),
     activeColorTheme: { kind: 2 },

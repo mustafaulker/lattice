@@ -35,6 +35,7 @@
   ],
   "activationEvents": [
     "onStartupFinished",
+    "onWebviewPanel:lattice.db",
     "onCommand:lattice.db.open",
     "onCommand:lattice.db.newConnection",
     "onCommand:lattice.db.importConnections",
