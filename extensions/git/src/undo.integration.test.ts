@@ -42,6 +42,7 @@ const discard = (...names: string[]) =>
     git.discardMany({ entries: names.map((name) => ({ path: name })), scope: 'all' }),
   );
 const hardReset = (sha: string) => undo.hard(git, sha, () => git.reset({ sha, mode: 'hard' }));
+const since = (sha: string) => ({ ranges: [['HEAD', '--not', `${sha}^@`]] });
 const takeBack = (result: GitActionResult) => undo.run(result.undo ?? 'none');
 
 beforeEach(() => {
@@ -162,6 +163,12 @@ describe('undo of a discard', () => {
     expect(await takeBack(aborted)).toMatchObject({ ok: true });
     expect(state()).toEqual(before);
     expect(existsSync(join(root, '.git', 'MERGE_HEAD'))).toBe(true);
+
+    const head = run('rev-parse', 'HEAD').trim();
+    const mixed = await undo.index(git, head, 'mixed', () => git.reset({ sha: head, mode: 'mixed' }));
+    expect(await takeBack(mixed)).toMatchObject({ ok: true });
+    expect(state()).toEqual(before);
+    expect(existsSync(join(root, '.git', 'MERGE_HEAD'))).toBe(true);
   });
 });
 
@@ -206,6 +213,29 @@ describe('undo of a reset', () => {
     expect(run('rev-parse', 'HEAD').trim()).toBe(second);
   });
 
+  it('brings back files in a folder that a commit has as a file, and keeps newer ignored files', async () => {
+    write('.gitignore', '*.local\n');
+    const second = commit('second');
+    remove('a.txt');
+    mkdirSync(join(root, 'a.txt'));
+    write('a.txt/new.txt', 'new\n');
+    write('a.txt/secret.local', 'ignored\n');
+    const result = await hardReset(second);
+    expect(read('a.txt')).toBe('one\n');
+    expect(await takeBack(result)).toMatchObject({ ok: true });
+    expect([read('a.txt/new.txt'), read('a.txt/secret.local')]).toEqual(['new\n', 'ignored\n']);
+
+    remove('a.txt');
+    run('checkout', '--', 'a.txt');
+    write('env.local', 'example\n');
+    run('add', '-f', 'env.local');
+    commit('third');
+    const back = await hardReset(second);
+    write('env.local', 'secret\n');
+    expect(await takeBack(back)).toMatchObject({ ok: false });
+    expect(read('env.local')).toBe('secret\n');
+  });
+
   it('keeps hidden files and later staging', async () => {
     write('hidden.txt', 'shared\n');
     commit('second');
@@ -238,11 +268,33 @@ describe('history edits', () => {
     run('add', 'a.txt');
     write('a.txt', 'unstaged\n');
     const before = state();
-    const result = await undo.history(git, () => git.rewordCommit(second, 'renamed'));
+    const result = await undo.history(git, since(second), () => git.rewordCommit(second, 'renamed'));
     expect(run('log', '--format=%s').split('\n').slice(0, 3)).toEqual(['third', 'renamed', 'first']);
     expect([run('show', ':a.txt'), read('a.txt')]).toEqual(['staged\n', 'unstaged\n']);
     expect(await takeBack(result)).toMatchObject({ ok: true });
     expect(state()).toEqual(before);
+  });
+
+  it('never overwrite newer edits or ignored files', async () => {
+    write('secret.txt', 'example\n');
+    commit('second');
+    run('rm', '-q', '--cached', 'secret.txt');
+    write('.gitignore', 'secret.txt\n');
+    const third = commit('third');
+    write('b.txt', 'committed\n');
+    const fourth = commit('fourth');
+    write('secret.txt', 'secret\n');
+    expect(await undo.history(git, since(third), () => git.rewordCommit(third, 'x'))).toMatchObject({
+      ok: false,
+      message: 'Git would overwrite secret.txt. Move it away first.',
+    });
+
+    write('a.txt', 'dirty\n');
+    const result = await undo.history(git, since(fourth), () => git.dropCommits({ shas: [fourth] }));
+    expect(result.ok).toBe(true);
+    write('a.txt', 'dirty and newer\n');
+    expect(await takeBack(result)).toMatchObject({ ok: true });
+    expect([read('a.txt'), read('b.txt')]).toEqual(['dirty and newer\n', 'committed\n']);
   });
 
   it('bring back changes that no longer applied', async () => {
@@ -250,7 +302,7 @@ describe('history edits', () => {
     const second = commit('second');
     write('a.txt', 'changed by the commit\nand by me\n');
     const before = state();
-    const result = await undo.history(git, () => git.dropCommits({ shas: [second] }));
+    const result = await undo.history(git, since(second), () => git.dropCommits({ shas: [second] }));
     expect(result.ok).toBe(false);
     expect(await takeBack(result)).toMatchObject({ ok: true });
     expect(state()).toEqual(before);

@@ -47,7 +47,7 @@ import {
   normalizeAutoFetchConfig,
   normalizeUiConfig,
 } from '@lattice/protocol';
-import { GitError, GitService } from './gitService';
+import { assertSha, GitError, GitService } from './gitService';
 import { UndoLog } from './undo';
 import { readEditorTheme } from './theme';
 import { getWebviewHtml } from './webviewAssets';
@@ -393,10 +393,14 @@ export class GitPanel {
         if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
         return this.service.revertFile(target);
       }
-      case GIT_METHODS.rewordCommit:
-        return this.undo.history(this.service, () =>
-          this.service.rewordCommit(String(p.sha), String(p.message)),
+      case GIT_METHODS.rewordCommit: {
+        const sha = String(p.sha);
+        // The last commit gets its message without a rebase.
+        const head = (await this.service.run(['rev-parse', 'HEAD'])).stdout.trim();
+        return this.undo.history(this.service, sha === head ? {} : rewritten(sha), () =>
+          this.service.rewordCommit(sha, String(p.message)),
         );
+      }
       case GIT_METHODS.fixupCommit: {
         const fixup = p as unknown as GitFixupParams;
         const confirmed = await this.confirm(
@@ -406,7 +410,9 @@ export class GitPanel {
           'Fixup',
         );
         if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
-        return this.undo.history(this.service, () => this.service.fixupCommit(fixup));
+        return this.undo.history(this.service, rewritten(fixup.target), () =>
+          this.service.fixupCommit(fixup),
+        );
       }
       case GIT_METHODS.squashCommits: {
         const squash = p as unknown as GitSquashParams;
@@ -417,7 +423,9 @@ export class GitPanel {
           'Squash',
         );
         if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
-        return this.undo.history(this.service, () => this.service.squashCommits(squash));
+        return this.undo.history(this.service, rewritten(...squash.shas), () =>
+          this.service.squashCommits(squash),
+        );
       }
       case GIT_METHODS.dropCommits: {
         const drop = p as unknown as GitDropParams;
@@ -428,7 +436,7 @@ export class GitPanel {
           'Drop',
         );
         if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
-        return this.undo.history(this.service, () => this.service.dropCommits(drop));
+        return this.undo.history(this.service, rewritten(...drop.shas), () => this.service.dropCommits(drop));
       }
       case GIT_METHODS.rebasePlan:
         return this.service.rebasePlan(p as unknown as GitRebasePlanParams);
@@ -441,7 +449,11 @@ export class GitPanel {
           'Start Rebase',
         );
         if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
-        return this.undo.history(this.service, () => this.service.interactiveRebase(rebase));
+        return this.undo.history(
+          this.service,
+          { ranges: [rebase.root ? ['HEAD'] : [`${assertSha(String(rebase.base))}..HEAD`]] },
+          () => this.service.interactiveRebase(rebase),
+        );
       }
       case GIT_METHODS.continueOperation:
         return this.service.continueOperation();
@@ -459,9 +471,10 @@ export class GitPanel {
         );
         if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
         const action = () => this.service.reset(reset);
-        if (reset.mode === 'hard') return this.undo.hard(this.service, reset.sha, action);
-        if (reset.mode === 'keep') return this.undo.history(this.service, action);
-        return this.undo.index(this.service, reset.sha, reset.mode, action);
+        if (reset.mode === 'hard') return this.undo.hard(this.service, assertSha(reset.sha), action);
+        if (reset.mode === 'keep')
+          return this.undo.history(this.service, { target: assertSha(reset.sha) }, action);
+        return this.undo.index(this.service, assertSha(reset.sha), reset.mode, action);
       }
       case GIT_METHODS.createTag:
         return this.service.createTag(p as unknown as GitTagParams);
@@ -760,6 +773,11 @@ function isMutation(method: string): boolean {
 }
 
 /** The current and the former names of files. */
+/** The commits that a change to these ones writes again. */
+function rewritten(...shas: string[]): { ranges: string[][] } {
+  return { ranges: shas.map((sha) => ['HEAD', '--not', `${assertSha(sha)}^@`]) };
+}
+
 function pathsOf(entries: { path: string; origPath?: string }[]): string[] {
   return entries.flatMap(({ path, origPath }) => (origPath ? [path, origPath] : [path]));
 }

@@ -1833,7 +1833,7 @@ export class GitService {
   }
 }
 
-function assertSha(value: string): string {
+export function assertSha(value: string): string {
   if (!SHA_PATTERN.test(value)) throw new GitError('Invalid revision.', '', 'git');
   return value;
 }

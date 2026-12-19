@@ -49,6 +49,8 @@ export async function readSnapshot(
   if (names.some((name) => name.includes('\uFFFD'))) {
     return { ...snapshot, problem: 'A file name is not valid text.' };
   }
+  const nested = names.find((name) => name.endsWith('/'));
+  if (nested) return { ...snapshot, problem: `${nested} is a repository of its own.` };
   snapshot.index = await readIndex(git, names);
   if (keep === 'index') return snapshot;
 
