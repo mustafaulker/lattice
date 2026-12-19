@@ -6,7 +6,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'lattice-host-smoke-'));
-const repoRoot = fs.realpathSync(repo);
+const repoRoot = fs.realpathSync.native(repo);
 execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
 execFileSync('git', ['config', 'user.email', 'smoke@example.com'], { cwd: repo });
 execFileSync('git', ['config', 'user.name', 'Smoke'], { cwd: repo });
@@ -388,8 +388,8 @@ async function smokeGit() {
 
     const headSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo }).toString().trim();
     const openWorktree = await rpc(panel, 9010, 'git/openFile', { path: 'a.txt', sha: headSha });
-    const worktreePath = fs.realpathSync(path.join(repo, 'a.txt'));
-    const openedWorktree = openedFiles.some((file) => file && fs.realpathSync(file) === worktreePath);
+    const worktreePath = fs.realpathSync.native(path.join(repo, 'a.txt'));
+    const openedWorktree = openedFiles.some((file) => file && fs.realpathSync.native(file) === worktreePath);
     if (!openWorktree?.ok || !openedWorktree) {
       throw new Error('git/openFile did not open the worktree file through vscode.open.');
     }
