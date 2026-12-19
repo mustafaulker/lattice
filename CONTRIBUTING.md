@@ -61,15 +61,15 @@ npm run check:commit -- "feat(git): add background auto fetch"
 
 `main` is protected by a GitHub ruleset. It requires:
 
-- a pull request merged with squash merge and a linear history;
+- a pull request merged with squash merge;
 - the required checks `pr-title`, `verify` and `integration` on an up-to-date branch;
-- no direct pushes, force pushes or branch deletion. The GitHub Actions integration can bypass the rule only to push the automated release commit and tag.
+- no direct pushes. The release workflow's `lattice-release` deploy key (stored in the `RELEASE_DEPLOY_KEY` Actions secret) is the only bypass actor for this rule.
 
-A separate tag ruleset prevents updating or deleting `v*` release tags. Published releases are immutable and cannot be retagged; never move or reuse a release tag.
+A second ruleset blocks force pushes, branch deletion and non-linear history for everyone, including the deploy key. A tag ruleset prevents updating or deleting `v*` release tags. Published releases are immutable and cannot be retagged; never move or reuse a release tag.
 
 ## Release process
 
-No manual bump or tag is needed for normal releases. When a PR is merged into `main`, [`.github/workflows/release.yml`](.github/workflows/release.yml) reads commits since the last `v*` tag, computes the minor or patch bump, updates the shared manifests, `package-lock.json` and both extension changelogs, runs formatting, tests, packaging and smoke checks, commits `chore(release): <version>`, tags `v<version>`, and publishes an immutable GitHub release with assets (`lattice-<version>.zip`, both VSIX files and `SHA256SUMS`) and changelog-based notes.
+No manual bump or tag is needed for normal releases. When a PR is merged into `main`, [`.github/workflows/release.yml`](.github/workflows/release.yml) reads commits since the last `v*` tag, computes the minor or patch bump, updates the shared manifests, `package-lock.json` and both extension changelogs, runs formatting, tests, packaging and smoke checks, commits `chore(release): <version>`, tags `v<version>` through the deploy key, and publishes an immutable GitHub release with assets (`lattice-<version>.zip`, both VSIX files and `SHA256SUMS`) and changelog-based notes. The deploy key push starts a fresh CI run on the release commit and a second Release run that skips because the new tag already covers every commit.
 
 Preview what the next merge would release:
 

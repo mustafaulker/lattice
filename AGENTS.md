@@ -37,7 +37,7 @@ Run `npm run format:check` and `npm run verify` before opening a pull request. R
 ## Git and pull request rules
 
 - Never push directly to `main`. Work on a topic branch (`feat/...`, `fix/...`, `docs/...`, `chore/...`) and open a pull request against `main`.
-- `main` is protected by a GitHub ruleset: pull request required, squash merge only, linear history, no force pushes or deletions, and required CI checks `pr-title`, `verify` and `integration`.
+- `main` is protected by two GitHub rulesets: one requires pull requests (squash merge only) and the up-to-date checks `pr-title`, `verify` and `integration`; the other blocks force pushes, deletion and non-linear history for every actor.
 - Pull request titles MUST follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/): `type(scope)!: imperative summary`.
   - Keep the header at 100 characters or fewer, lowercase type and scope, no trailing period.
   - The repository uses squash merges with the pull request title as the commit subject and a blank body. Edit the PR title before merging to change the release impact.
@@ -65,8 +65,8 @@ Every push to `main` (normally a merged PR) runs `.github/workflows/release.yml`
 2. Computes the bump: `feat` → minor; `fix`, `perf`, `revert` → patch; non-release types skip the release. Breaking changes require a manual major release.
 3. Runs `tools/prepare-release.mjs`, which bumps every manifest and documentation version, updates both extension changelogs in Keep a Changelog format and updates `package-lock.json`.
 4. Runs formatting, typecheck, unit and integration tests, packages the VSIX archive, verifies the manifests and generates `SHA256SUMS` and release notes from the changelogs.
-5. Commits `chore(release): <version>` with the `github-actions[bot]` identity, creates the annotated `v<version>` tag, pushes both, then creates a draft GitHub release, uploads the assets and publishes it as an immutable latest release.
-6. Pushes made with `GITHUB_TOKEN` do not trigger another workflow run, so the version bump does not loop. The `GitHub Actions` integration is the only ruleset bypass actor allowed to update `main`; everything else goes through pull requests.
+5. Commits `chore(release): <version>` with the `github-actions[bot]` identity, creates the annotated `v<version>` tag, pushes both through the `lattice-release` deploy key stored in the `RELEASE_DEPLOY_KEY` secret, then creates a draft GitHub release, uploads the assets and publishes it as an immutable latest release.
+6. The deploy key is the only bypass actor for the pull-request and status-check ruleset; the ref-protection ruleset (deletion, force pushes, linear history) has no bypass, so the tag ruleset still prevents moving or deleting `v*` tags. A deploy key push triggers a follow-up CI run and a no-op Release run that skips because no commits remain since the new tag.
 
 Manual major release (maintainers only):
 
