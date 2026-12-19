@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { quoteIdent, splitSqlStatements, statementAtOffset } from './sql';
+import { quoteIdent, returnsRows, splitSqlStatements, statementAtOffset } from './sql';
 
 describe('splitSqlStatements', () => {
   it('splits simple statements and trims the terminator', () => {
@@ -59,6 +59,36 @@ describe('statementAtOffset', () => {
     expect(statementAtOffset(sql, 3)!.text).toBe('SELECT 1');
     expect(statementAtOffset(sql, sql.indexOf('SELECT 2'))!.text).toBe('SELECT 2');
     expect(statementAtOffset(sql, sql.length)!.text).toBe('SELECT 3');
+  });
+
+  it('keeps the statement when the cursor sits right after its semicolon', () => {
+    const sql = 'select * from a;\ndelete from t;';
+    expect(statementAtOffset(sql, sql.indexOf(';') + 1)!.text).toBe('select * from a');
+    expect(statementAtOffset(sql, sql.indexOf('delete'))!.text).toBe('delete from t');
+  });
+});
+
+describe('returnsRows', () => {
+  it('accepts queries behind comments and parentheses', () => {
+    for (const sql of [
+      'select 1',
+      '-- all\nselect 1',
+      '/* a */ (select 1)',
+      'with a as (select 1) table a',
+      'table t',
+      'values (1)',
+    ])
+      expect(returnsRows(sql), sql).toBe(true);
+  });
+
+  it('rejects statements that write', () => {
+    for (const sql of [
+      'delete from t',
+      'with d as (delete from t returning *) select * from d',
+      'select * into b from a',
+      'explain select 1',
+    ])
+      expect(returnsRows(sql), sql).toBe(false);
   });
 });
 

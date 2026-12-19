@@ -40,6 +40,7 @@ export const DB_METHODS = {
   rollback: 'db/rollback',
   fetchMore: 'db/fetchMore',
   closeResult: 'db/closeResult',
+  closeSession: 'db/closeSession',
   tableData: 'db/tableData',
   search: 'db/search',
   activity: 'db/activity',

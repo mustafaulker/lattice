@@ -3,7 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ConnectionProfile } from '@lattice/protocol';
 import { PgService } from './pgService';
 
-const enabled = process.env.LATTICE_INTEGRATION === '1' && dockerAvailable();
+// A server that already runs locally can stand in for the container.
+const localPort = Number(process.env.LATTICE_PG_PORT ?? 0);
+const enabled = localPort > 0 || (process.env.LATTICE_INTEGRATION === '1' && dockerAvailable());
 const container = `lattice-pg-${Date.now()}`;
 let service: PgService | undefined;
 let profile: ConnectionProfile | undefined;
@@ -57,9 +59,15 @@ async function waitForConnect(current: PgService): Promise<void> {
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
+const orderEdit = { connectionId: 'pg-integration', schema: 'public', table: 'orders', pkColumns: ['id'] };
+
+async function countOrders(): Promise<string> {
+  return (await service!.pool.query('select count(*)::text as count from public.orders')).rows[0].count;
+}
+
 describe.skipIf(!enabled)('PgService against a real PostgreSQL container', () => {
   beforeAll(async () => {
-    const port = await startPostgres();
+    const port = localPort || (await startPostgres());
     profile = {
       id: 'pg-integration',
       kind: 'postgres',
@@ -75,6 +83,7 @@ describe.skipIf(!enabled)('PgService against a real PostgreSQL container', () =>
     service = new PgService(profile, 'test');
     await waitForConnect(service);
     await service.pool.query(`
+      drop table if exists public.orders, public.customers cascade;
       create table public.customers (
         id bigint primary key,
         email text not null,
@@ -209,6 +218,134 @@ describe.skipIf(!enabled)('PgService against a real PostgreSQL container', () =>
       mode: 'auto',
     });
     expect(after.results[0]!.rows[0]?.[0]).toBe('4');
+  });
+
+  it('protects every manual transaction, not only the first', async () => {
+    const run = (sql: string) =>
+      service!.execute({ connectionId: profile!.id, sessionId: 'tx2', sql, mode: 'manual' });
+    await run('select 1');
+    await service!.rollback('tx2');
+    expect((await run('delete from public.orders')).transactionOpen).toBe(true);
+    await service!.rollback('tx2');
+    expect(await countOrders()).toBe('4');
+  });
+
+  it('never commits by itself when the mode changes', async () => {
+    const run = (sql: string, mode: 'auto' | 'manual') =>
+      service!.execute({ connectionId: profile!.id, sessionId: 'tx3', sql, mode });
+    await run('delete from public.orders', 'manual');
+    expect((await run('select 1', 'auto')).transactionOpen).toBe(true);
+    await service!.rollback('tx3');
+    expect(await countOrders()).toBe('4');
+  });
+
+  it('keeps a typed transaction inside its own console', async () => {
+    const run = (sql: string) =>
+      service!.execute({ connectionId: profile!.id, sessionId: 'typed', sql, mode: 'auto' });
+    expect((await run('begin')).transactionOpen).toBe(true);
+    await run('delete from public.orders');
+    await service!.submitEdits({
+      ...orderEdit,
+      table: 'customers',
+      edits: [{ kind: 'update', rowId: '["3"]', changes: { plan: 'free' } }],
+    });
+    expect(await countOrders()).toBe('4');
+    expect((await run('rollback')).transactionOpen).toBe(false);
+    expect(await countOrders()).toBe('4');
+  });
+
+  it('reports a commit that PostgreSQL turned into a rollback', async () => {
+    const run = (sql: string) =>
+      service!.execute({ connectionId: profile!.id, sessionId: 'failed', sql, mode: 'manual' });
+    await run('delete from public.orders');
+    await expect(run('select nope')).rejects.toThrow(/nope/);
+    expect(service!.transactionOpen('failed')).toBe(true);
+    await expect(service!.commit('failed')).rejects.toThrow(/rolled it back/);
+    expect(service!.transactionOpen('failed')).toBe(false);
+    expect(await countOrders()).toBe('4');
+  });
+
+  it('commits while a long result is still open', async () => {
+    await service!.execute({
+      connectionId: profile!.id,
+      sessionId: 'long',
+      sql: 'select * from generate_series(1, 1000)',
+      maxRows: 10,
+      mode: 'manual',
+    });
+    await service!.commit('long');
+    expect(service!.transactionOpen('long')).toBe(false);
+  });
+
+  it('keeps working while many consoles hold open results', async () => {
+    for (let index = 0; index < 10; index++) {
+      const page = await service!.execute({
+        connectionId: profile!.id,
+        sessionId: `open-${index}`,
+        sql: '-- page\nselect * from generate_series(1, 1000)',
+        maxRows: 10,
+      });
+      expect(page.results[0]!.resultId).toBeTruthy();
+    }
+    expect((await service!.catalog()).database).toBe('lattice_test');
+    const slow = service!.execute({
+      connectionId: profile!.id,
+      sessionId: 'slow',
+      sql: 'select pg_sleep(30)',
+    });
+    const stopped = expect(slow).rejects.toThrow(/cancel/i);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await service!.cancel('slow')).toBe(true);
+    await stopped;
+    for (let index = 0; index < 10; index++) await service!.closeSession(`open-${index}`);
+  });
+
+  it('rolls back and frees the connection when a console closes', async () => {
+    await service!.execute({
+      connectionId: profile!.id,
+      sessionId: 'closing',
+      sql: 'delete from public.orders',
+      mode: 'manual',
+    });
+    await service!.closeSession('closing');
+    expect(await countOrders()).toBe('4');
+  });
+
+  it('recovers after the server drops a connection inside a transaction', async () => {
+    const run = (sql: string) =>
+      service!.execute({ connectionId: profile!.id, sessionId: 'dropped', sql, mode: 'manual' });
+    const pid = (await run('select pg_backend_pid()::text')).results[0]!.rows[0]![0];
+    await service!.pool.query('select pg_terminate_backend($1)', [pid]);
+    await expect(run('select 1')).rejects.toThrow();
+    expect(service!.transactionOpen('dropped')).toBe(false);
+    expect((await run('select 1')).results[0]!.rows[0]![0]).toBe('1');
+    await service!.rollback('dropped');
+  });
+
+  it('cannot be talked out of read-only mode', async () => {
+    const readOnly = new PgService({ ...profile!, id: 'ro', readOnly: true }, 'test');
+    const run = (sql: string) => readOnly.execute({ connectionId: 'ro', sessionId: 'ro', sql });
+    try {
+      for (const sql of [
+        'delete from public.orders',
+        'set default_transaction_read_only = off; delete from public.orders',
+        'set transaction read write; delete from public.orders',
+        'commit; delete from public.orders',
+        "select set_config('default_transaction_read_only', 'off', false)",
+        'delete from public.orders',
+      ])
+        await run(sql).catch(() => undefined);
+      expect(await countOrders()).toBe('4');
+      expect((await run('select count(*) from public.orders')).transactionOpen).toBe(false);
+    } finally {
+      await readOnly.dispose();
+    }
+  });
+
+  it('refuses a save that would change nothing', async () => {
+    await expect(
+      service!.submitEdits({ ...orderEdit, edits: [{ kind: 'delete', rowId: '["999"]' }] }),
+    ).rejects.toThrow(/no longer exists/);
   });
 
   it('pages a result set with a server-side cursor', async () => {

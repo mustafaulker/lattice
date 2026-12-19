@@ -199,12 +199,13 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
           <option value="auto">Auto commit</option>
           <option value="manual">Manual</option>
         </select>
-        {tab.mode === 'manual' && (
+        {(tab.mode === 'manual' || tab.transactionOpen) && (
           <>
             <button
               type="button"
               className="lat-btn"
               title="Commit the open transaction"
+              disabled={!tab.transactionOpen}
               onClick={() => void useDb.getState().commitConsole(tab.id)}
             >
               <Icon name="check" size={12} /> Commit
@@ -213,6 +214,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
               type="button"
               className="lat-btn"
               title="Roll back the open transaction"
+              disabled={!tab.transactionOpen}
               onClick={() => void useDb.getState().rollbackConsole(tab.id)}
             >
               <Icon name="discard" size={12} /> Rollback
@@ -276,7 +278,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
               onChange={(sql) => useDb.getState().setSql(tab.id, sql)}
               schema={schema}
               defaultSchema={defaultSchema}
-              onRun={() => runAtCursor()}
+              onRun={run}
               onExplain={() => explain()}
               placeholder={`Write SQL here, then press ${RUN_KEYS} to run it.`}
               ariaLabel="SQL console"

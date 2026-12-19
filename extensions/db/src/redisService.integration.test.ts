@@ -3,7 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ConnectionProfile } from '@lattice/protocol';
 import { RedisService } from './redisService';
 
-const enabled = process.env.LATTICE_INTEGRATION === '1' && dockerAvailable();
+// A server that already runs locally can stand in for the container.
+const localPort = Number(process.env.LATTICE_REDIS_PORT ?? 0);
+const enabled = localPort > 0 || (process.env.LATTICE_INTEGRATION === '1' && dockerAvailable());
 const container = `lattice-redis-${Date.now()}`;
 let service: RedisService | undefined;
 let profile: ConnectionProfile | undefined;
@@ -58,7 +60,7 @@ async function waitForConnect(current: RedisService): Promise<void> {
 
 describe.skipIf(!enabled)('RedisService against a real Redis container', () => {
   beforeAll(async () => {
-    const port = await startRedis();
+    const port = localPort || (await startRedis());
     profile = {
       id: 'redis-integration',
       kind: 'redis',
@@ -176,5 +178,68 @@ describe.skipIf(!enabled)('RedisService against a real Redis container', () => {
         { value: 'home', score: '10' },
       ],
     });
+  });
+
+  it('refuses a list edit when the slot holds another value', async () => {
+    await service!.command(['DEL', 'jobs']);
+    await service!.command(['RPUSH', 'jobs', 'job1', 'job2', 'job3']);
+    await service!.command(['LPOP', 'jobs']);
+    await expect(
+      service!.edit({ op: 'listRemove', key: 'jobs', index: 0, expected: 'job1' }),
+    ).rejects.toThrow(/has changed/);
+    await service!.edit({ op: 'listSet', key: 'jobs', index: 1, value: 'job3b', expected: 'job3' });
+    await service!.edit({ op: 'listRemove', key: 'jobs', index: 0, expected: 'job2' });
+    expect((await service!.value('jobs')).data).toEqual({ kind: 'list', values: ['job3b'] });
+  });
+
+  it('saves only over the value the user saw, and keeps the expiry', async () => {
+    await service!.command(['SET', 'note', 'one', 'EX', '100']);
+    const seen = (await service!.value('note')).data;
+    await service!.saveValue('note', { kind: 'string', value: 'two' }, undefined, seen);
+    const saved = await service!.value('note');
+    expect(saved.data).toEqual({ kind: 'string', value: 'two' });
+    expect(saved.ttl).toBeGreaterThan(0);
+    await expect(
+      service!.saveValue('note', { kind: 'string', value: 'three' }, undefined, seen),
+    ).rejects.toThrow(/has changed/);
+    expect((await service!.value('note')).data).toEqual({ kind: 'string', value: 'two' });
+  });
+
+  it('marks values that are not text', async () => {
+    await service!.command(['EVAL', "return redis.call('SET', KEYS[1], '\\255\\254A')", '1', 'bytes']);
+    expect((await service!.value('bytes')).binary).toBe(true);
+    expect((await service!.value('note')).binary).toBeUndefined();
+  });
+
+  it('keeps console commands away from the key browser', async () => {
+    await service!.command(['SELECT', '1']);
+    await service!.command(['MULTI']);
+    expect((await service!.value('note')).data).toEqual({ kind: 'string', value: 'two' });
+    await expect(service!.command(['SUBSCRIBE', 'news'])).rejects.toThrow(/not supported/);
+  });
+
+  it('blocks commands that change data or the server on a read-only connection', async () => {
+    const readOnly = new RedisService({ ...profile!, id: 'ro', readOnly: true }, 'test');
+    await readOnly.connect();
+    try {
+      for (const command of [
+        'SHUTDOWN NOSAVE',
+        'CLIENT KILL TYPE normal',
+        'CONFIG SET maxmemory 1',
+        'set a 1',
+      ])
+        await expect(readOnly.command(command.split(' ')), command).rejects.toThrow(/read-only/);
+      expect((await readOnly.command(['CONFIG', 'GET', 'databases'])).type).not.toBe('null');
+      expect((await readOnly.command(['GET', 'note'])).value).toBe('two');
+    } finally {
+      await readOnly.dispose();
+    }
+  });
+
+  it('opens a new connection after the old one ended', async () => {
+    await service!.command(['CLIENT', 'KILL', 'TYPE', 'normal', 'SKIPME', 'no']).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await service!.ensureOpen();
+    expect((await service!.value('note')).data).toEqual({ kind: 'string', value: 'two' });
   });
 });

@@ -347,9 +347,13 @@ export function RedisView({ tab }: { tab: RedisTab }) {
                     <Button
                       variant="primary"
                       icon="check"
-                      disabled={value.truncated}
+                      disabled={value.truncated || value.binary}
                       title={
-                        value.truncated ? 'The value is truncated; saving would drop the rest.' : undefined
+                        value.truncated
+                          ? 'The value is truncated; saving would drop the rest.'
+                          : value.binary
+                            ? 'The value is binary; saving it as text would corrupt it.'
+                            : undefined
                       }
                       onClick={() =>
                         void useDb.getState().redisSave(tab.id, { kind: 'string', value: stringValue })
@@ -389,8 +393,10 @@ export function RedisView({ tab }: { tab: RedisTab }) {
                       <span className="field">{index}</span>
                       <EditableValue
                         value={item}
-                        onSave={(next) => edit({ op: 'listSet', key: value.key, index, value: next })}
-                        onRemove={() => edit({ op: 'listRemove', key: value.key, index })}
+                        onSave={(next) =>
+                          edit({ op: 'listSet', key: value.key, index, value: next, expected: item })
+                        }
+                        onRemove={() => edit({ op: 'listRemove', key: value.key, index, expected: item })}
                       />
                     </div>
                   ))}

@@ -12,8 +12,10 @@ import type {
   DbInitPayload,
   DbSearchResult,
   EditPreview,
+  EditResult,
   EditRequest,
   QueryHistoryEntry,
+  QueryResponse,
   QueryResult,
   RedisDatabaseInfo,
   RedisEdit,
@@ -26,7 +28,13 @@ import type {
   TableDataResult,
   TestConnectionResult,
 } from '@lattice/protocol';
-import { DB_METHODS, DEFAULT_UI_CONFIG, GROUP_COLORS, splitSqlStatements } from '@lattice/protocol';
+import {
+  DB_METHODS,
+  DEFAULT_UI_CONFIG,
+  GROUP_COLORS,
+  returnsRows,
+  splitSqlStatements,
+} from '@lattice/protocol';
 import { bridge, errorDetail, type ToastItem } from '@lattice/ui/core';
 
 export interface ConsoleTab {
@@ -40,6 +48,8 @@ export interface ConsoleTab {
   results: QueryResult[];
   resultIndex: number;
   running: boolean;
+  /** A transaction waits for commit or rollback. */
+  transactionOpen?: boolean;
   error?: string;
 }
 
@@ -259,7 +269,7 @@ interface DbUiState {
   openRedis(): Promise<void>;
   openRedisConsole(): void;
   activateTab(id: string): void;
-  closeTab(id: string): void;
+  closeTab(id: string): Promise<void>;
   updateTab(id: string, patch: Partial<DbTab>): void;
   setSql(id: string, sql: string): void;
   runConsole(id: string, sql?: string, explain?: boolean): Promise<void>;
@@ -948,18 +958,21 @@ export const useDb = create<DbUiState>((set, get) => ({
     if (tab.kind === 'history') void get().openHistoryEntries(id);
   },
 
-  closeTab(id) {
+  async closeTab(id) {
     const tab = get().tabs.find((item) => item.id === id);
     if (!tab) return;
+    if (tab.kind === 'console' && tab.transactionOpen) {
+      const confirmed = await bridge.request<boolean>(DB_METHODS.confirm, {
+        title: `Close “${tab.title}”?`,
+        detail: 'Its open transaction will be rolled back.',
+        confirmLabel: 'Roll Back and Close',
+      });
+      if (!confirmed) return;
+    }
     if (tab.kind === 'console') {
-      for (const result of tab.results) {
-        if (result.resultId) {
-          void bridge.request(DB_METHODS.closeResult, {
-            connectionId: tab.connectionId,
-            resultId: result.resultId,
-          });
-        }
-      }
+      void bridge
+        .request(DB_METHODS.closeSession, { connectionId: tab.connectionId, sessionId: tab.sessionId })
+        .catch(() => undefined);
     }
     const index = get().tabs.findIndex((item) => item.id === id);
     const tabs = get().tabs.filter((item) => item.id !== id);
@@ -983,7 +996,7 @@ export const useDb = create<DbUiState>((set, get) => ({
 
   async runConsole(id, sql, explain) {
     const tab = get().tabs.find((item) => item.id === id);
-    if (!tab || tab.kind !== 'console') return;
+    if (!tab || tab.kind !== 'console' || tab.running) return;
     const text = (sql ?? tab.sql).trim();
     if (!text) {
       get().toast('warning', 'Write a statement first.');
@@ -1000,7 +1013,8 @@ export const useDb = create<DbUiState>((set, get) => ({
             const bare = statement.text.replace(/^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/, '');
             return /^explain\b/i.test(bare)
               ? statement.text
-              : `explain (analyze, buffers, format text)\n${statement.text}`;
+              : // ANALYZE executes the statement, so only queries get it.
+                `explain (${returnsRows(bare) ? 'analyze, buffers, ' : ''}format text)\n${statement.text}`;
           })
           // The separator sits on its own line: a trailing `--` comment would
           // swallow a semicolon appended to the same line.
@@ -1008,10 +1022,7 @@ export const useDb = create<DbUiState>((set, get) => ({
       : text;
     get().updateTab(id, { running: true, error: undefined } as Partial<DbTab>);
     try {
-      const response = await bridge.request<{
-        results: QueryResult[];
-        durationMs: number;
-      }>(DB_METHODS.execute, {
+      const response = await bridge.request<QueryResponse>(DB_METHODS.execute, {
         connectionId: tab.connectionId,
         sessionId: tab.sessionId,
         sql: query,
@@ -1022,7 +1033,10 @@ export const useDb = create<DbUiState>((set, get) => ({
         running: false,
         results: response.results,
         resultIndex: 0,
+        error: response.error,
+        transactionOpen: response.transactionOpen,
       } as Partial<DbTab>);
+      if (response.error) get().toast('error', 'Query failed.', response.error);
     } catch (error) {
       get().updateTab(id, { running: false, error: errorDetail(error) } as Partial<DbTab>);
       get().toast('error', 'Query failed.', errorDetail(error));
@@ -1044,8 +1058,12 @@ export const useDb = create<DbUiState>((set, get) => ({
     if (!tab || tab.kind !== 'console') return;
     try {
       await bridge.request(DB_METHODS.commit, { connectionId: tab.connectionId, sessionId: tab.sessionId });
+      get().updateTab(id, { transactionOpen: false } as Partial<DbTab>);
       get().toast('success', 'Transaction committed.');
     } catch (error) {
+      // A running query keeps the transaction; every other failure has ended it.
+      if (!/still running/.test(String(error)))
+        get().updateTab(id, { transactionOpen: false } as Partial<DbTab>);
       get().toast('error', 'Commit failed.', errorDetail(error));
     }
   },
@@ -1055,6 +1073,7 @@ export const useDb = create<DbUiState>((set, get) => ({
     if (!tab || tab.kind !== 'console') return;
     try {
       await bridge.request(DB_METHODS.rollback, { connectionId: tab.connectionId, sessionId: tab.sessionId });
+      get().updateTab(id, { transactionOpen: false } as Partial<DbTab>);
       get().toast('success', 'Transaction rolled back.');
     } catch (error) {
       get().toast('error', 'Rollback failed.', errorDetail(error));
@@ -1216,7 +1235,8 @@ export const useDb = create<DbUiState>((set, get) => ({
     if (!tab || tab.kind !== 'table') return;
     set({ busy: 'submit-edits' });
     try {
-      await bridge.request(DB_METHODS.submitEdits, request);
+      const result = await bridge.request<EditResult>(DB_METHODS.submitEdits, request);
+      if (result.cancelled) return;
       get().toast('success', 'Changes submitted.');
       await get().loadTable(id);
     } catch (error) {
@@ -1479,6 +1499,10 @@ export const useDb = create<DbUiState>((set, get) => ({
   async redisEdit(id, edit) {
     const tab = get().tabs.find((item) => item.id === id);
     if (!tab || tab.kind !== 'redis') return;
+    if (tab.value?.binary) {
+      get().toast('warning', 'This key holds binary data, which editing here would corrupt.');
+      return;
+    }
     try {
       await bridge.request(DB_METHODS.redisEdit, { connectionId: tab.connectionId, edit });
       const latest = get().tabs.find((item) => item.id === id);
@@ -1498,6 +1522,7 @@ export const useDb = create<DbUiState>((set, get) => ({
         connectionId: tab.connectionId,
         key: tab.selectedKey,
         data,
+        expected: tab.value?.data,
         ttl: Number(tab.ttlDraft) > 0 ? Number(tab.ttlDraft) : undefined,
       });
       if (!result.ok) return;

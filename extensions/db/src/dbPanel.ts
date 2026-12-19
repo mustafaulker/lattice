@@ -62,6 +62,7 @@ export class DbPanel {
     this.panel.onDidDispose(() => {
       this.disposed = true;
       DbPanel.current = undefined;
+      void this.manager.closeSessions();
     });
     this.panel.webview.onDidReceiveMessage((message: ToHost) => void this.onMessage(message));
   }
@@ -211,6 +212,12 @@ export class DbPanel {
           resultId: String(p.resultId),
         });
         return { ok: true };
+      case DB_METHODS.closeSession:
+        await this.manager.closeSession({
+          connectionId: String(p.connectionId),
+          sessionId: String(p.sessionId),
+        });
+        return { ok: true };
       case DB_METHODS.tableData:
         return this.manager.tableData(p as unknown as TableDataParams);
       case DB_METHODS.search:
@@ -241,7 +248,7 @@ export class DbPanel {
             preview.statements.map((statement) => `${statement.sql};`).join('\n\n'),
             'Submit',
           );
-          if (!confirmed) return { updated: 0, inserted: 0, deleted: 0, durationMs: 0 };
+          if (!confirmed) return { updated: 0, inserted: 0, deleted: 0, durationMs: 0, cancelled: true };
         }
         return this.manager.submitEdits(request);
       }
@@ -391,6 +398,7 @@ export class DbPanel {
           connectionId: String(p.connectionId),
           key: String(p.key),
           data: p.data as RedisValueData,
+          expected: p.expected as RedisValueData | undefined,
           ttl: p.ttl === undefined ? undefined : Number(p.ttl),
         });
         return { ok: true };

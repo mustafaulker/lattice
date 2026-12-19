@@ -84,7 +84,25 @@ export function splitSqlStatements(sql: string): SqlStatement[] {
 export function statementAtOffset(sql: string, offset: number): SqlStatement | null {
   const statements = splitSqlStatements(sql);
   if (statements.length === 0) return null;
-  return statements.find((statement) => offset <= statement.end) ?? statements[statements.length - 1]!;
+  // Right after a semicolon the cursor still belongs to the statement it ends.
+  return (
+    statements.find((statement) => offset <= statement.terminatorEnd) ?? statements[statements.length - 1]!
+  );
+}
+
+/** The statement without the comments in front of it. */
+export function stripLeadingComments(sql: string): string {
+  return sql.replace(/^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/, '');
+}
+
+/**
+ * Whether a statement only returns rows, so it can be read page by page. A `with` that writes is
+ * left out: its changes would stay uncommitted until the last page was read.
+ */
+export function returnsRows(sql: string): boolean {
+  const text = stripLeadingComments(sql).replace(/^[(\s]+/, '');
+  if (/^(?:select|with)\b/i.test(text)) return !/\b(?:into|insert|update|delete|merge)\b/i.test(text);
+  return /^(?:table|values)\b/i.test(text);
 }
 
 export function quoteIdent(name: string): string {

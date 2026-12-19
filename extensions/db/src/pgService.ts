@@ -1,5 +1,12 @@
 import { readFileSync } from 'node:fs';
-import { Pool, type FieldDef, type PoolClient, type QueryResult as PgQueryResult } from 'pg';
+import {
+  Client,
+  Pool,
+  type ClientConfig,
+  type FieldDef,
+  type PoolClient,
+  type QueryResult as PgQueryResult,
+} from 'pg';
 import Cursor from 'pg-cursor';
 import type {
   ConnectionProfile,
@@ -25,7 +32,13 @@ import type {
   TableDataResult,
   ValueLookupParams,
 } from '@lattice/protocol';
-import { quoteIdent, qualifiedName, splitSqlStatements } from '@lattice/protocol';
+import {
+  quoteIdent,
+  qualifiedName,
+  returnsRows,
+  splitSqlStatements,
+  stripLeadingComments,
+} from '@lattice/protocol';
 
 const RAW_TYPES = {
   getTypeParser(oid: number) {
@@ -74,69 +87,115 @@ const OID_NAMES: Record<number, string> = {
 };
 
 interface Session {
-  mode: 'auto' | 'manual';
+  /** Set while a transaction is open: the session keeps its connection until it ends. */
   client?: PoolClient;
-  txOpen: boolean;
   busy: boolean;
+  closed?: boolean;
   pid?: number;
 }
 
 interface OpenResult {
-  resultId: string;
   sessionId: string;
   statement: string;
   cursor: Cursor;
   client: PoolClient;
+  /** Whether the result holds a connection of its own, outside any transaction. */
   ownsClient: boolean;
   fields: FieldDef[];
   buffer: unknown[][];
-  startedAt: number;
+  idle?: ReturnType<typeof setTimeout>;
 }
 
+const POOL_SIZE = 8;
+/** An open result holds a connection and its locks, so only a few stay open, and not for long. */
+const MAX_OPEN_RESULTS = 4;
+const OPEN_RESULT_IDLE_MS = 5 * 60_000;
+const DISPOSE_TIMEOUT_MS = 2_000;
+
+/** Statements that would end or replace the read-only transaction they run in. */
+const TRANSACTION_CONTROL =
+  /^(?:begin|start|commit|end|rollback|abort|savepoint|release|prepare\s+transaction|set\s+(?:session\s+|local\s+)?(?:characteristics|transaction))\b/i;
+
 export class PgService {
-  readonly pool: Pool;
+  pool: Pool;
+  private ssl: ClientConfig['ssl'];
   private readonly openResults = new Map<string, OpenResult>();
   private readonly sessions = new Map<string, Session>();
+  private readonly deadClients = new WeakSet<PoolClient>();
 
   constructor(
     readonly profile: ConnectionProfile,
-    password?: string,
+    private readonly password?: string,
   ) {
-    const ssl = sslOptions(profile);
-    this.pool = new Pool({
+    this.ssl = sslOptions(profile);
+    this.pool = this.createPool();
+  }
+
+  private clientConfig(): ClientConfig {
+    const { profile } = this;
+    return {
       host: profile.host,
       port: profile.port,
       database: profile.database || 'postgres',
       user: profile.user || undefined,
-      password: password || undefined,
-      ssl,
-      max: 8,
+      password: this.password || undefined,
+      ssl: this.ssl,
       connectionTimeoutMillis: profile.connectTimeoutMs ?? 10_000,
       application_name: 'Lattice',
       ...(profile.readOnly ? { options: '-c default_transaction_read_only=on' } : {}),
+    };
+  }
+
+  private createPool(): Pool {
+    const pool = new Pool({ ...this.clientConfig(), max: POOL_SIZE });
+    pool.on('error', () => undefined);
+    pool.on('connect', (client) => {
+      // The pool only listens while a client is idle; a drop during a query would be uncaught.
+      client.on('error', () => undefined);
+      client.once('end', () => this.deadClients.add(client));
     });
-    this.pool.on('error', () => undefined);
+    return pool;
   }
 
   async connect(): Promise<void> {
-    const client = await this.pool.connect();
     try {
-      await client.query('select 1');
-    } finally {
-      client.release();
+      await this.ping();
+    } catch (error) {
+      if (this.profile.ssl !== 'prefer' || !/does not support SSL/i.test(String(error))) throw error;
+      // `prefer` continues without encryption, as psql does.
+      await this.pool.end().catch(() => undefined);
+      this.ssl = false;
+      this.pool = this.createPool();
+      await this.ping();
     }
   }
 
+  private async ping(): Promise<void> {
+    await this.pool.query('select 1');
+  }
+
+  /** Returns a connection to the pool, never with a transaction still open on it. */
+  private async release(client: PoolClient): Promise<void> {
+    if (!this.deadClients.has(client) && client.getTransactionStatus() !== 'I') {
+      await client.query('ROLLBACK').catch(() => undefined);
+    }
+    client.release(this.deadClients.has(client));
+  }
+
   async catalog(): Promise<DbCatalog> {
-    const [meta, databases, schemas, tables, columns, functions] = await Promise.all([
-      this.pool.query('select current_database() as database, current_user as "user", version() as version'),
-      this.pool.query(
+    // One connection, so a role with a low connection limit can load the catalog too.
+    const client = await this.pool.connect();
+    const read = async () => [
+      await client.query(
+        'select current_database() as database, current_user as "user", version() as version',
+      ),
+      await client.query(
         'select datname from pg_database where datallowconn and not datistemplate order by datname',
       ),
-      this.pool.query(
+      await client.query(
         "select nspname from pg_namespace where nspname !~ '^pg_' and nspname <> 'information_schema' order by nspname",
       ),
-      this.pool.query(`
+      await client.query(`
         select n.nspname as schema, c.relname as name,
           case c.relkind
             when 'r' then 'table'
@@ -154,7 +213,7 @@ export class PgService {
           and n.nspname <> 'information_schema'
         order by n.nspname, c.relname
       `),
-      this.pool.query(`
+      await client.query(`
         select n.nspname as schema, c.relname as table_name, a.attname as name,
           format_type(a.atttypid, a.atttypmod) as data_type,
           not a.attnotnull as nullable,
@@ -187,7 +246,7 @@ export class PgService {
           and n.nspname <> 'information_schema'
         order by n.nspname, c.relname, a.attnum
       `),
-      this.pool.query(`
+      await client.query(`
         select n.nspname as schema, p.proname as name,
           pg_get_function_identity_arguments(p.oid) as signature,
           case p.prokind when 'f' then 'function' when 'p' then 'procedure'
@@ -197,7 +256,10 @@ export class PgService {
         where n.nspname !~ '^pg_' and n.nspname <> 'information_schema'
         order by n.nspname, p.proname
       `),
-    ]);
+    ];
+    const [meta, databases, schemas, tables, columns, functions] = (await read().finally(() =>
+      client.release(),
+    )) as [PgQueryResult, PgQueryResult, PgQueryResult, PgQueryResult, PgQueryResult, PgQueryResult];
 
     const tableMap = new Map<string, DbTable>();
     for (const row of tables.rows as {
@@ -274,31 +336,75 @@ export class PgService {
   }
 
   async execute(params: ExecuteParams): Promise<QueryResponse> {
-    const statements = splitSqlStatements(params.sql);
+    const statements = splitSqlStatements(params.sql).map((statement) => statement.text);
     if (statements.length === 0) throw new Error('There is no statement to execute.');
+    const { readOnly } = this.profile;
+    if (readOnly && statements.some((text) => TRANSACTION_CONTROL.test(stripLeadingComments(text)))) {
+      throw new Error('This connection is read-only, so transactions cannot be started or ended here.');
+    }
     const session = this.session(params.sessionId);
     if (session.busy) throw new Error('A query is already running in this console.');
-    const mode = params.mode ?? 'auto';
-    await this.prepareMode(session, mode);
-    await this.closeSessionResults(session, params.sessionId);
 
     session.busy = true;
     const started = Date.now();
-    const results: QueryResult[] = [];
+    let client: PoolClient | undefined;
+    let kept = false;
+    const notices: string[] = [];
+    const onNotice = (notice: { message?: string }) => notices.push(notice.message ?? '');
     try {
-      if (statements.length === 1 && isSimpleSelect(statements[0]!.text)) {
-        results.push(await this.executeCursor(session, params, statements[0]!.text));
-      } else {
-        results.push(...(await this.executeBatch(session, statements, params.maxRows ?? 500)));
+      await this.closeSessionResults(params.sessionId);
+      client = session.client ?? (await this.pool.connect());
+      client.on('notice', onNotice);
+      if (!session.client) {
+        if (readOnly) await client.query('BEGIN READ ONLY');
+        else if (params.mode === 'manual') await client.query('BEGIN');
+      }
+      const pid = await client.query('select pg_backend_pid() as pid');
+      session.pid = Number(pid.rows[0]?.pid ?? 0);
+
+      const results: QueryResult[] = [];
+      const maxRows = params.maxRows ?? 500;
+      for (const text of statements) {
+        const keepOpen = statements.length === 1 ? params.sessionId : undefined;
+        const result = returnsRows(text)
+          ? await this.readPage(client, text, maxRows, keepOpen)
+          : await this.runStatement(client, text, maxRows);
+        results.push({ ...result, notices: notices.splice(0) });
+        kept = !!result.resultId;
       }
       return {
         results,
         durationMs: Date.now() - started,
-        transactionOpen: mode === 'manual' && session.txOpen,
+        transactionOpen: this.inTransaction(client),
       };
+    } catch (error) {
+      // The error arrives before the connection reports its end.
+      if (client && isConnectionLost(error)) this.deadClients.add(client);
+      throw error;
     } finally {
+      if (client) {
+        client.removeListener('notice', onNotice);
+        await this.settle(session, client, kept);
+      }
       session.busy = false;
     }
+  }
+
+  /** Whether the user has a transaction open here; the wrapper of a read-only console does not count. */
+  private inTransaction(client: PoolClient): boolean {
+    return !this.profile.readOnly && !this.deadClients.has(client) && client.getTransactionStatus() !== 'I';
+  }
+
+  /** Keeps the connection while its transaction is open and gives it back otherwise. */
+  private async settle(session: Session, client: PoolClient, heldByResult: boolean): Promise<void> {
+    session.client = undefined;
+    if (this.inTransaction(client) && !session.closed) session.client = client;
+    else if (!heldByResult) await this.release(client);
+  }
+
+  /** Whether a console has a transaction that still needs a commit or rollback. */
+  transactionOpen(sessionId: string): boolean {
+    return !!this.sessions.get(sessionId)?.client;
   }
 
   async fetchMore(params: FetchMoreParams): Promise<QueryResult> {
@@ -306,14 +412,14 @@ export class PgService {
     if (!open) throw new Error('This result set is no longer open. Run the query again.');
     const count = params.rows ?? 500;
     const started = Date.now();
+    this.expireWhenIdle(params.resultId, open);
     try {
       const { rows } = await readCursor(open.cursor, count + 1);
       const combined = [...open.buffer, ...rows];
       const more = combined.length > count;
       const visible = more ? combined.slice(0, count) : combined;
       open.buffer = more ? combined.slice(count) : [];
-      open.startedAt = started;
-      if (!more) this.closeOpenResult(params.resultId, false);
+      if (!more) await this.closeResult(params.resultId);
       return {
         statement: open.statement,
         columns: columnsFromFields(open.fields),
@@ -326,34 +432,87 @@ export class PgService {
         resultId: more ? params.resultId : undefined,
       };
     } catch (error) {
-      this.closeOpenResult(params.resultId, true);
+      await this.closeResult(params.resultId);
       throw error;
     }
   }
 
-  closeResult(resultId: string): void {
-    this.closeOpenResult(resultId, false);
+  async closeResult(resultId: string): Promise<void> {
+    const open = this.openResults.get(resultId);
+    if (!open) return;
+    this.openResults.delete(resultId);
+    clearTimeout(open.idle);
+    await this.closeCursor(open.cursor, open.client);
+    if (open.ownsClient) await this.release(open.client);
   }
 
+  /** Cancels over a connection of its own, because the pool may be fully in use. */
   async cancel(sessionId: string): Promise<boolean> {
     const session = this.sessions.get(sessionId);
-    if (!session?.pid) return false;
-    await this.pool.query('select pg_cancel_backend($1)', [session.pid]);
-    return true;
+    if (!session?.busy || !session.pid) return false;
+    const client = new Client(this.clientConfig());
+    client.on('error', () => undefined);
+    try {
+      await client.connect();
+      await client.query('select pg_cancel_backend($1)', [session.pid]);
+      return true;
+    } finally {
+      await client.end().catch(() => undefined);
+    }
   }
 
   async commit(sessionId: string): Promise<void> {
-    const session = this.sessions.get(sessionId);
-    if (!session?.client || !session.txOpen) return;
-    await session.client.query('COMMIT');
-    session.txOpen = false;
+    const result = await this.endTransaction(sessionId, 'COMMIT');
+    // PostgreSQL answers COMMIT with ROLLBACK, not with an error, when a statement had failed.
+    if (result.command === 'ROLLBACK') {
+      throw new Error('A statement in this transaction had failed, so PostgreSQL rolled it back.');
+    }
   }
 
   async rollback(sessionId: string): Promise<void> {
+    await this.endTransaction(sessionId, 'ROLLBACK');
+  }
+
+  private async endTransaction(sessionId: string, command: 'COMMIT' | 'ROLLBACK'): Promise<PgQueryResult> {
     const session = this.sessions.get(sessionId);
-    if (!session?.client || !session.txOpen) return;
-    await session.client.query('ROLLBACK');
-    session.txOpen = false;
+    if (session?.busy) throw new Error('A query is still running in this console.');
+    const client = session?.client;
+    if (!session || !client) throw new Error('No transaction is open in this console.');
+    session.busy = true;
+    try {
+      await this.closeSessionResults(sessionId);
+      return await client.query(command);
+    } catch (error) {
+      if (isConnectionLost(error)) this.deadClients.add(client);
+      throw error;
+    } finally {
+      await this.settle(session, client, false);
+      session.busy = false;
+    }
+  }
+
+  /** Ends a console: its open transaction is rolled back and its connection returned. */
+  async closeSession(sessionId: string): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (!session) return;
+    this.sessions.delete(sessionId);
+    session.closed = true;
+    if (session.busy) {
+      // The running query sees `closed` when it stops, and releases the connection itself.
+      const running = session.pid;
+      this.sessions.set(sessionId, session);
+      if (running) await this.cancel(sessionId).catch(() => undefined);
+      this.sessions.delete(sessionId);
+      return;
+    }
+    await this.closeSessionResults(sessionId);
+    const client = session.client;
+    session.client = undefined;
+    if (client) await this.release(client);
+  }
+
+  async closeSessions(): Promise<void> {
+    await Promise.all([...this.sessions.keys()].map((id) => this.closeSession(id)));
   }
 
   async values(params: ValueLookupParams): Promise<string[]> {
@@ -636,8 +795,10 @@ export class PgService {
         filters.push(`${column} ${operators[filter.op] ?? '='} $${args.length}`);
       }
     }
-    const order = (params.orderBy ?? [])
-      .filter((item) => columns.has(item.column))
+    // The primary key breaks ties; without an order, rows could repeat or go missing between pages.
+    const sorted = (params.orderBy ?? []).filter((item) => columns.has(item.column));
+    const keys = meta.pkColumns.filter((column) => !sorted.some((item) => item.column === column));
+    const order = [...sorted, ...keys.map((column) => ({ column, direction: 'asc' }))]
       .map((item) => `${quoteIdent(item.column)} ${item.direction === 'desc' ? 'desc' : 'asc'}`)
       .join(', ');
     args.push(limit + 1);
@@ -717,6 +878,11 @@ export class PgService {
       await client.query('BEGIN');
       for (const statement of statements) {
         const result = await client.query(statement.sql, statement.params);
+        if (!result.rowCount) {
+          throw new Error(
+            'A row no longer exists or its key has changed. Nothing was saved; reload the table.',
+          );
+        }
         if (/^\s*update/i.test(statement.sql)) updated += result.rowCount ?? 0;
         else if (/^\s*insert/i.test(statement.sql)) inserted += result.rowCount ?? 0;
         else deleted += result.rowCount ?? 0;
@@ -774,82 +940,55 @@ export class PgService {
   }
 
   async dispose(): Promise<void> {
-    for (const resultId of [...this.openResults.keys()]) this.closeOpenResult(resultId, true);
-    for (const session of this.sessions.values()) {
-      if (session.client) {
-        if (session.txOpen) await session.client.query('ROLLBACK').catch(() => undefined);
-        session.client.release();
-        session.client = undefined;
-      }
-    }
-    this.sessions.clear();
-    await this.pool.end().catch(() => undefined);
+    // A dead network must not keep the window waiting for replies that never come.
+    await withinTime(this.closeSessions(), DISPOSE_TIMEOUT_MS);
+    await withinTime(this.pool.end(), DISPOSE_TIMEOUT_MS);
   }
 
   private session(id: string): Session {
     let session = this.sessions.get(id);
     if (!session) {
-      session = { mode: 'auto', txOpen: false, busy: false };
+      session = { busy: false };
       this.sessions.set(id, session);
     }
     return session;
   }
 
-  private async prepareMode(session: Session, mode: 'auto' | 'manual'): Promise<void> {
-    if (session.mode !== mode) {
-      if (session.client) {
-        if (session.txOpen) await session.client.query('COMMIT').catch(() => undefined);
-        session.client.release();
-        session.client = undefined;
-        session.txOpen = false;
-      }
-      session.mode = mode;
-    }
-    if (mode === 'manual' && !session.client) {
-      session.client = await this.pool.connect();
-      await session.client.query('BEGIN');
-      session.txOpen = true;
-    }
-  }
-
-  private async executeCursor(
-    session: Session,
-    params: ExecuteParams,
+  /**
+   * Reads the first page of a query through a cursor, so a large table never loads as a whole.
+   * With `keepOpenFor`, the rest stays available to `fetchMore`.
+   */
+  private async readPage(
+    client: PoolClient,
     statement: string,
+    maxRows: number,
+    keepOpenFor?: string,
   ): Promise<QueryResult> {
-    const client = session.client ?? (await this.pool.connect());
-    const ownsClient = !session.client;
-    const notices: string[] = [];
-    const noticeHandler = (notice: { message?: string }) => notices.push(notice.message ?? '');
-    client.on('notice', noticeHandler);
     const started = Date.now();
-    let cursor: Cursor | undefined;
+    const cursor = client.query(
+      new Cursor(statement, [], { rowMode: 'array', types: RAW_TYPES }) as never,
+    ) as unknown as Cursor;
+    let keep = false;
     try {
-      const pid = await client.query('select pg_backend_pid() as pid');
-      session.pid = Number(pid.rows[0]?.pid ?? 0);
-      cursor = client.query(
-        new Cursor(statement, [], { rowMode: 'array', types: RAW_TYPES }) as never,
-      ) as unknown as Cursor;
-      const maxRows = params.maxRows ?? 500;
       const { rows, result } = await readCursor(cursor, maxRows + 1);
       const truncated = rows.length > maxRows;
       const visible = truncated ? rows.slice(0, maxRows) : rows;
-      const resultId = truncated ? `r_${crypto.randomUUID()}` : undefined;
-      if (resultId) {
-        this.openResults.set(resultId, {
-          resultId,
-          sessionId: params.sessionId,
+      let resultId: string | undefined;
+      if (truncated && keepOpenFor) {
+        keep = true;
+        resultId = `r_${crypto.randomUUID()}`;
+        const open: OpenResult = {
+          sessionId: keepOpenFor,
           statement,
           cursor,
           client,
-          ownsClient,
+          ownsClient: !this.inTransaction(client),
           fields: result.fields,
           buffer: rows.slice(maxRows),
-          startedAt: started,
-        });
-      } else {
-        await closeCursor(cursor);
-        if (ownsClient) client.release();
+        };
+        this.openResults.set(resultId, open);
+        this.expireWhenIdle(resultId, open);
+        this.closeOldestResults();
       }
       return {
         statement,
@@ -858,78 +997,61 @@ export class PgService {
         rowCount: visible.length,
         command: 'SELECT',
         durationMs: Date.now() - started,
-        notices,
+        notices: [],
         truncated,
         resultId,
       };
-    } catch (error) {
-      if (cursor) await closeCursor(cursor).catch(() => undefined);
-      if (ownsClient) client.release();
-      throw error;
     } finally {
-      client.removeListener('notice', noticeHandler);
+      if (!keep) await this.closeCursor(cursor, client);
     }
   }
 
-  private async executeBatch(
-    session: Session,
-    statements: { text: string }[],
-    maxRows: number,
-  ): Promise<QueryResult[]> {
-    const client = session.client ?? (await this.pool.connect());
-    const ownsClient = !session.client;
-    const notices: string[] = [];
-    const noticeHandler = (notice: { message?: string }) => notices.push(notice.message ?? '');
-    client.on('notice', noticeHandler);
-    try {
-      const pid = await client.query('select pg_backend_pid() as pid');
-      session.pid = Number(pid.rows[0]?.pid ?? 0);
-      const results: QueryResult[] = [];
-      for (const statement of statements) {
-        const started = Date.now();
-        const result: PgQueryResult = await client.query({
-          text: statement.text,
-          rowMode: 'array',
-          types: RAW_TYPES as never,
-        });
-        const rows = (result.rows as unknown[][]).slice(0, maxRows);
-        results.push({
-          statement: statement.text,
-          columns: columnsFromFields(result.fields),
-          rows: rows.map(normalizeRow),
-          rowCount: result.rowCount ?? rows.length,
-          command: result.command ?? '',
-          durationMs: Date.now() - started,
-          notices: [...notices],
-          truncated: result.rows.length > maxRows,
-        });
-      }
-      return results;
-    } finally {
-      client.removeListener('notice', noticeHandler);
-      if (ownsClient) client.release();
-    }
-  }
-
-  private closeOpenResult(resultId: string, releaseOnly: boolean): void {
-    const open = this.openResults.get(resultId);
-    if (!open) return;
-    this.openResults.delete(resultId);
-    void closeCursor(open.cursor).finally(() => {
-      if (open.ownsClient) open.client.release();
+  private async runStatement(client: PoolClient, statement: string, maxRows: number): Promise<QueryResult> {
+    const started = Date.now();
+    const result: PgQueryResult = await client.query({
+      text: statement,
+      rowMode: 'array',
+      types: RAW_TYPES as never,
     });
-    if (releaseOnly) {
-      // Closing the cursor is enough; the client is released when the portal closes.
+    const rows = (result.rows as unknown[][]).slice(0, maxRows);
+    return {
+      statement,
+      columns: columnsFromFields(result.fields),
+      rows: rows.map(normalizeRow),
+      rowCount: result.rowCount ?? rows.length,
+      command: result.command ?? '',
+      durationMs: Date.now() - started,
+      notices: [],
+      truncated: result.rows.length > maxRows,
+    };
+  }
+
+  private expireWhenIdle(resultId: string, open: OpenResult): void {
+    clearTimeout(open.idle);
+    if (!open.ownsClient) return;
+    open.idle = setTimeout(() => void this.closeResult(resultId), OPEN_RESULT_IDLE_MS);
+    open.idle.unref();
+  }
+
+  private closeOldestResults(): void {
+    const owned = [...this.openResults].filter(([, open]) => open.ownsClient);
+    for (const [resultId] of owned.slice(0, -MAX_OPEN_RESULTS)) void this.closeResult(resultId);
+  }
+
+  private async closeSessionResults(sessionId: string): Promise<void> {
+    for (const [resultId, open] of [...this.openResults]) {
+      if (open.sessionId === sessionId) await this.closeResult(resultId);
     }
   }
 
-  private async closeSessionResults(session: Session, sessionId: string): Promise<void> {
-    for (const [resultId, open] of this.openResults) {
-      if (open.sessionId !== sessionId) continue;
-      this.openResults.delete(resultId);
-      await closeCursor(open.cursor).catch(() => undefined);
-      if (open.ownsClient && open.client !== session.client) open.client.release();
-    }
+  /** Closing waits for a reply, which never comes once the connection is gone. */
+  private async closeCursor(cursor: Cursor, client: PoolClient): Promise<void> {
+    if (this.deadClients.has(client)) return;
+    let onEnd: (() => void) | undefined;
+    const ended = new Promise<void>((resolve) => client.once('end', (onEnd = resolve)));
+    // The portal may already be closed after an error.
+    await Promise.race([cursor.close().catch(() => undefined), ended]);
+    if (onEnd) client.removeListener('end', onEnd);
   }
 
   /** Table metadata is stable for a moment; a page turn should not re-read it. */
@@ -1022,7 +1144,10 @@ export class PgService {
       } else if (edit.kind === 'insert') {
         const values = edit.values ?? {};
         const columns = Object.keys(values).filter((column) => columnNames.has(column));
-        if (columns.length === 0) continue;
+        if (columns.length === 0) {
+          statements.push({ sql: `insert into ${meta.qualified} default values`, params: [] });
+          continue;
+        }
         const paramsList = columns.map((column) => values[column] ?? null);
         statements.push({
           sql: `insert into ${meta.qualified} (${columns.map(quoteIdent).join(', ')}) values (${columns.map((_, index) => `$${index + 1}`).join(', ')})`,
@@ -1055,11 +1180,7 @@ function parseReference(
   return undefined;
 }
 
-function isSimpleSelect(sql: string): boolean {
-  return /^\s*select\b/i.test(sql);
-}
-
-function sslOptions(profile: ConnectionProfile): false | { rejectUnauthorized: boolean; ca?: Buffer } {
+function sslOptions(profile: ConnectionProfile): ClientConfig['ssl'] {
   if (!profile.ssl || profile.ssl === 'disable') return false;
   let ca: Buffer | undefined;
   if (profile.sslCaPath) {
@@ -1069,7 +1190,10 @@ function sslOptions(profile: ConnectionProfile): false | { rejectUnauthorized: b
       throw new Error(`Could not read the CA certificate at ${profile.sslCaPath}.`);
     }
   }
-  return { rejectUnauthorized: profile.ssl === 'verify-full', ca };
+  if (profile.ssl === 'verify-full') return { rejectUnauthorized: true, ca };
+  // As in psql, a CA certificate makes the other modes check the issuer, but not the host name.
+  if (ca) return { rejectUnauthorized: true, ca, checkServerIdentity: () => undefined };
+  return { rejectUnauthorized: false };
 }
 
 function columnsFromFields(fields: FieldDef[]): QueryColumn[] {
@@ -1107,12 +1231,21 @@ function readCursor(cursor: Cursor, count: number): Promise<{ rows: unknown[][];
   });
 }
 
-async function closeCursor(cursor: Cursor): Promise<void> {
-  try {
-    await cursor.close();
-  } catch {
-    // The portal may already be closed after an error.
-  }
+/** Whether the server or the network ended the connection, and any transaction with it. */
+function isConnectionLost(error: unknown): boolean {
+  const { code, message } = error as { code?: string; message?: string };
+  return (
+    /^(?:08...|57P0[1-5]|ECONNRESET|EPIPE|ETIMEDOUT)$/.test(code ?? '') ||
+    /connection (?:terminated|error|ended)|not queryable/i.test(message ?? '')
+  );
+}
+
+/** Waits for the work, but not longer than the given time; failures count as done. */
+async function withinTime(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
+  await Promise.race([work.catch(() => undefined), timeout]);
+  clearTimeout(timer);
 }
 
 /** Column rows grouped by qualified table name, keeping the first `limit` columns. */

@@ -346,6 +346,9 @@ interface ArdmEntry {
   username?: string;
   name?: string;
   cluster?: boolean;
+  sslOptions?: unknown;
+  sshOptions?: unknown;
+  connectionReadOnly?: boolean;
 }
 
 /**
@@ -366,6 +369,10 @@ export function fromArdmConnections(input: Record<string, ArdmEntry>): ImportRes
       result.skipped.push({ name, reason: 'is a cluster connection' });
       continue;
     }
+    if (entry.sshOptions) {
+      result.skipped.push({ name, reason: 'uses an SSH tunnel' });
+      continue;
+    }
     result.candidates.push({
       origin: 'Another Redis Desktop Manager',
       password: text(entry.auth),
@@ -376,7 +383,8 @@ export function fromArdmConnections(input: Record<string, ArdmEntry>): ImportRes
         port: port(entry.port, 6379),
         user: text(entry.username),
         redisDatabase: 0,
-        ssl: 'disable',
+        ssl: entry.sslOptions ? 'require' : 'disable',
+        readOnly: entry.connectionReadOnly === true || undefined,
       },
     });
   }
@@ -535,7 +543,10 @@ export function fromRedisInstances(input: string): ImportResult {
         port: port(item.port, 6379),
         user: text(item.username) ?? text(item.user),
         redisDatabase: Number.isInteger(db) && db >= 0 ? db : 0,
-        ssl: item.tls === true ? 'require' : ((text(item.ssl) as PgSslMode | undefined) ?? 'disable'),
+        ssl:
+          item.tls === true || item.ssl === true
+            ? 'require'
+            : ((text(item.ssl) as PgSslMode | undefined) ?? 'disable'),
       },
     });
   }

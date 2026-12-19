@@ -223,6 +223,19 @@ describe('Another Redis Desktop Manager import', () => {
   });
 });
 
+describe('Another Redis Desktop Manager options', () => {
+  it('keeps TLS and read-only, and reports an SSH tunnel', () => {
+    const result = fromArdmConnections({
+      a: { host: 'tls.example.com', port: 6380, name: 'tls', sslOptions: {}, connectionReadOnly: true },
+      b: { host: 'inner', port: 6379, name: 'tunnel', sshOptions: { host: 'jump' } },
+    });
+    expect(result.candidates.map(({ profile }) => [profile.name, profile.ssl, profile.readOnly])).toEqual([
+      ['tls', 'require', true],
+    ]);
+    expect(result.skipped).toEqual([{ name: 'tunnel', reason: 'uses an SSH tunnel' }]);
+  });
+});
+
 describe('profiles JSON import', () => {
   it('accepts a bare array or a connections wrapper', () => {
     const array = fromProfilesJson(

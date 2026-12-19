@@ -313,7 +313,10 @@ export interface QueryResult {
 export interface QueryResponse {
   results: QueryResult[];
   durationMs: number;
+  /** A transaction waits for commit or rollback, also when the user typed `begin` in auto mode. */
   transactionOpen?: boolean;
+  /** Set instead of a thrown error, so the window still learns whether a transaction is open. */
+  error?: string;
 }
 
 export interface ExecuteParams {
@@ -381,6 +384,8 @@ export interface EditResult {
   inserted: number;
   deleted: number;
   durationMs: number;
+  /** The user declined the confirmation; nothing was saved. */
+  cancelled?: boolean;
 }
 
 export interface DdlResult {
@@ -442,6 +447,8 @@ export interface RedisValue {
   data: RedisValueData;
   cursor?: string;
   truncated: boolean;
+  /** Holds bytes that are not text; writing the shown value back would corrupt them. */
+  binary?: boolean;
 }
 
 export interface RedisCommandParams {
@@ -476,6 +483,8 @@ export interface RedisSaveParams {
   connectionId: string;
   key: string;
   data: RedisValueData;
+  /** The value the user edited; the save is refused when the key has changed since. */
+  expected?: RedisValueData;
   ttl?: number;
 }
 
@@ -483,9 +492,9 @@ export interface RedisSaveParams {
 export type RedisEdit =
   | { op: 'hashSet'; key: string; field: string; value: string }
   | { op: 'hashDelete'; key: string; field: string }
-  | { op: 'listSet'; key: string; index: number; value: string }
+  | { op: 'listSet'; key: string; index: number; value: string; expected: string }
   | { op: 'listPush'; key: string; value: string; position: 'head' | 'tail' }
-  | { op: 'listRemove'; key: string; index: number }
+  | { op: 'listRemove'; key: string; index: number; expected: string }
   | { op: 'setAdd'; key: string; member: string }
   | { op: 'setRemove'; key: string; member: string }
   | { op: 'zsetSet'; key: string; member: string; score: number }
