@@ -1,6 +1,7 @@
 import { delimiter, dirname, basename } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  batchPaths,
   findOnPath,
   parseBlame,
   parseLog,
@@ -210,6 +211,16 @@ describe('parseRemotes', () => {
       { name: 'origin', url: 'https://example.com/a.git' },
       { name: 'local', url: 'C:/My Repos/a.git' },
     ]);
+  });
+});
+
+describe('batchPaths', () => {
+  it('splits long lists, drops repeats and marks pattern characters', () => {
+    expect(batchPaths(['a.ts', 'a.ts', '', ':b.ts', '[id].tsx'])).toEqual([
+      ['a.ts', ':(literal):b.ts', ':(literal)[id].tsx'],
+    ]);
+    expect(batchPaths(['aaaa', 'bbbb', 'cccc'], 14)).toEqual([['aaaa', 'bbbb'], ['cccc']]);
+    expect(batchPaths([])).toEqual([]);
   });
 });
 

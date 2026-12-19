@@ -918,16 +918,17 @@ export const useGit = create<GitUiState>((set, get) => ({
       confirmLabel: 'Discard',
     });
     if (!confirmed) return;
-    await get().runAction(GIT_METHODS.discard, {
+    const result = await get().runAction(GIT_METHODS.discard, {
       path: entry.path,
       origPath: entry.origPath,
       scope,
     });
+    if (result.ok && result.message) get().toast('info', result.message);
     get().clearChangesSelection();
   },
   async discardEntries(items) {
     if (items.length === 0) return;
-    await get().runAction(GIT_METHODS.discardMany, {
+    const result = await get().runAction(GIT_METHODS.discardMany, {
       entries: items.map(({ entry, scope }) => ({
         path: entry.path,
         origPath: entry.origPath,
@@ -935,6 +936,7 @@ export const useGit = create<GitUiState>((set, get) => ({
         scope: scope === 'staged' ? 'all' : 'worktree',
       })),
     });
+    if (result.ok && result.message) get().toast('info', result.message);
     get().clearChangesSelection();
   },
   async resolveConflict(path, side) {

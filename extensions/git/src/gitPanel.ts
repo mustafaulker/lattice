@@ -63,6 +63,7 @@ export class GitPanel {
   private readonly revisionProvider: vscode.Disposable;
   private disposed = false;
   private pending = 0;
+  private lastPatch: { text: string; bytes: Buffer } | undefined;
 
   static show(
     context: vscode.ExtensionContext,
@@ -465,8 +466,11 @@ export class GitPanel {
         void vscode.window.showWarningMessage(`Lattice Git: ${params.path} is not in the working tree.`);
         return { ok: true };
       }
-      case GIT_METHODS.createPatch:
-        return this.service.createPatch(p as unknown as GitPatchParams);
+      case GIT_METHODS.createPatch: {
+        const bytes = await this.service.createPatchData(p as unknown as GitPatchParams);
+        this.lastPatch = { text: bytes.toString('utf8'), bytes };
+        return this.lastPatch.text;
+      }
       case GIT_METHODS.applyPatch: {
         const picked = await vscode.window.showOpenDialog({
           canSelectMany: false,
@@ -475,7 +479,7 @@ export class GitPanel {
         });
         if (!picked || !picked[0]) return { ok: false, cancelled: true, message: 'Cancelled.' };
         try {
-          const content = await fs.promises.readFile(picked[0].fsPath, 'utf8');
+          const content = await fs.promises.readFile(picked[0].fsPath);
           return await this.service.applyPatch(content);
         } catch (error) {
           return {
@@ -490,7 +494,9 @@ export class GitPanel {
         const defaultUri = folder ? vscode.Uri.joinPath(folder, params.suggestedName) : undefined;
         const target = await vscode.window.showSaveDialog({ defaultUri, saveLabel: 'Save' });
         if (!target) return { ok: false, cancelled: true };
-        await fs.promises.writeFile(target.fsPath, params.content, 'utf8');
+        // The webview only holds text; write the original bytes of the patch it shows.
+        const patch = this.lastPatch?.text === params.content ? this.lastPatch.bytes : undefined;
+        await fs.promises.writeFile(target.fsPath, patch ?? params.content);
         return { ok: true, path: target.fsPath };
       }
       case GIT_METHODS.pickFolder: {

@@ -96,6 +96,7 @@ const LOGGED_COMMANDS = new Set([
   'add',
   'restore',
   'rm',
+  'clean',
   'reset',
   'apply',
   'commit',
@@ -136,6 +137,11 @@ const UNLIMITED_COMMANDS = new Set([
 ]);
 
 const READ_TIMEOUT_MS = 45_000;
+
+/** Fixed `a/` and `b/` prefixes, because hunks are applied again and users can configure others. */
+const PATCH_FORMAT = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/'];
+
+const STALE_SELECTION = 'This file changed after its diff was loaded. Review the new diff and select again.';
 
 /** Commands worth showing in the Git console: mutations and user-visible operations. */
 function shouldLogCommand(args: string[]): boolean {
@@ -514,8 +520,8 @@ export class GitService {
   async getCommitDiff(sha: string, parent?: string): Promise<FileDiff[]> {
     const { revision, base } = await this.commitDiffBase(sha, parent);
     const args = base
-      ? ['diff', '--no-color', '--no-ext-diff', '--unified=3', base, revision]
-      : ['show', '--format=', '--no-color', '--no-ext-diff', '--unified=3', revision];
+      ? ['diff', ...PATCH_FORMAT, '--unified=3', base, revision]
+      : ['show', '--format=', ...PATCH_FORMAT, '--unified=3', revision];
     const result = await this.run(args);
     if (result.code !== 0)
       throw new GitError('Could not read the commit diff.', result.stderr, `git ${args.join(' ')}`);
@@ -523,142 +529,181 @@ export class GitService {
   }
 
   async getFileDiff(params: GitFileDiffParams): Promise<FileDiff | null> {
-    const paths = diffPathArgs(params.path, params.origPath);
+    return (await this.readFileDiff(params))?.diff ?? null;
+  }
+
+  /**
+   * The diff as shown, and the same diff with one character per byte. Patches are built from the
+   * second one, because decoding a file that is not UTF-8 replaces the bytes it cannot read.
+   */
+  private async readFileDiff(params: GitFileDiffParams): Promise<{ diff: FileDiff; bytes: FileDiff } | null> {
+    const paths = diffPathArgs(params.path, params.origPath).map(literalPath);
     let args: string[];
 
     if (params.scope === 'worktree') {
-      const tracked = await this.run(['ls-files', '--error-unmatch', '--', params.path]);
+      const tracked = await this.run(['ls-files', '--error-unmatch', '--', literalPath(params.path)]);
       if (tracked.code !== 0) {
         const ignored = await this.run(['check-ignore', '-q', '--', params.path]);
-        if (ignored.code === 1) return synthesizeUntrackedDiff(this.root, params.path);
-        return null;
+        const diff = ignored.code === 1 ? await synthesizeUntrackedDiff(this.root, params.path) : null;
+        return diff && { diff, bytes: diff };
       }
-      args = ['diff', '--no-color', '--no-ext-diff', '--unified=3', '--', ...paths];
+      args = ['diff', ...PATCH_FORMAT, '--unified=3', '--', ...paths];
     } else if (params.scope === 'staged') {
-      args = ['diff', '--cached', '--no-color', '--no-ext-diff', '--unified=3', '--', ...paths];
+      args = ['diff', '--cached', ...PATCH_FORMAT, '--unified=3', '--', ...paths];
     } else if (params.scope === 'compare') {
       const base = assertRef(params.base ?? '');
       args = params.workingTree
-        ? ['diff', '--no-color', '--no-ext-diff', '--unified=3', '-M', base, '--', ...paths]
-        : [
-            'diff',
-            '--no-color',
-            '--no-ext-diff',
-            '--unified=3',
-            '-M',
-            base,
-            assertRef(params.head ?? ''),
-            '--',
-            ...paths,
-          ];
+        ? ['diff', ...PATCH_FORMAT, '--unified=3', '-M', base, '--', ...paths]
+        : ['diff', ...PATCH_FORMAT, '--unified=3', '-M', base, assertRef(params.head ?? ''), '--', ...paths];
     } else {
       if (!params.sha) throw new GitError('A commit SHA is required.', '', 'git diff');
       const { revision, base } = await this.commitDiffBase(params.sha, params.parent);
       args = base
-        ? ['diff', '--no-color', '--no-ext-diff', '--unified=3', base, revision, '--', ...paths]
-        : ['show', '--format=', '--no-color', '--no-ext-diff', '--unified=3', revision, '--', ...paths];
+        ? ['diff', ...PATCH_FORMAT, '--unified=3', base, revision, '--', ...paths]
+        : ['show', '--format=', ...PATCH_FORMAT, '--unified=3', revision, '--', ...paths];
     }
 
-    const result = await this.run(args);
+    const result = await this.run(args, { encoding: 'latin1' });
     if (result.code !== 0 && result.code !== 1) {
       throw new GitError('Could not read the file diff.', result.stderr, `git ${args.join(' ')}`);
     }
-    const files = parseUnifiedDiff(result.stdout);
-    return (
-      files.find(
-        (f) =>
-          f.path === params.path ||
-          f.oldPath === params.origPath ||
-          f.oldPath === params.path ||
-          f.newPath === params.path,
-      ) ??
-      files[0] ??
-      null
+    const files = parseUnifiedDiff(Buffer.from(result.stdout, 'latin1').toString('utf8'));
+    const match = files.findIndex(
+      (f) =>
+        f.path === params.path ||
+        f.oldPath === params.origPath ||
+        f.oldPath === params.path ||
+        f.newPath === params.path,
     );
+    const index = Math.max(0, match);
+    const diff = files[index];
+    const bytes = parseUnifiedDiff(result.stdout)[index];
+    if (!diff || !bytes) return null;
+    // Both hold the same hunks in the same order; the ids come from the version the user sees.
+    const hunks = bytes.hunks.map((hunk, at) => ({ ...hunk, id: diff.hunks[at]?.id ?? hunk.id }));
+    return { diff, bytes: { ...bytes, hunks } };
   }
 
   async stage(entries: GitPathParam[]): Promise<GitActionResult> {
-    const paths = uniquePaths(entries);
-    if (paths.length === 0) return { ok: true };
-    const result = await this.run(['add', '-A', '--', ...paths]);
-    if (result.code !== 0) return failure(result, `git add -- ${paths.join(' ')}`);
-    return { ok: true };
+    if (entries.length === 0) return { ok: true };
+    // A staged rename no longer has its old name anywhere; only an unstaged one does.
+    const origins = (await this.renameOrigins(entries)).filter((item) => item.indexed && !item.exists);
+    return this.runOnPaths(['add', '-A'], [...entries, ...origins]);
   }
 
   async unstage(entries: GitPathParam[]): Promise<GitActionResult> {
-    const paths = uniquePaths(entries);
-    if (paths.length === 0) return { ok: true };
-    const head = await this.run(['rev-parse', '--verify', 'HEAD']);
-    const args =
-      head.code === 0
-        ? ['restore', '--staged', '--', ...paths]
-        : ['rm', '-r', '--cached', '--quiet', '--', ...paths];
-    const result = await this.run(args);
-    if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
+    if (entries.length === 0) return { ok: true };
+    const head = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD']);
+    // Before the first commit there is nothing to restore from. -f only drops the index entry here.
+    if (head.code === 1) return this.runOnPaths(['rm', '-r', '-f', '--cached', '--quiet'], entries);
+    const origins = (await this.renameOrigins(entries)).filter((item) => !item.indexed);
+    return this.runOnPaths(['restore', '--staged'], [...entries, ...origins]);
+  }
+
+  /** Runs `git <args> -- <paths>`, split up where one command line could not hold every path. */
+  private async runOnPaths(args: string[], entries: Array<{ path: string }>): Promise<GitActionResult> {
+    for (const batch of batchPaths(entries.map((entry) => entry.path))) {
+      const result = await this.run([...args, '--', ...batch]);
+      if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
+    }
     return { ok: true };
+  }
+
+  /** The old names of renamed entries, and whether the index and the working tree still have them. */
+  private async renameOrigins(
+    entries: GitPathParam[],
+  ): Promise<Array<{ path: string; indexed: boolean; exists: boolean }>> {
+    const paths = [...new Set(entries.flatMap((entry) => (entry.origPath ? [entry.origPath] : [])))];
+    if (paths.length === 0) return [];
+    const indexed = await this.trackedFiles(paths);
+    return Promise.all(
+      paths.map(async (item) => ({
+        path: item,
+        indexed: indexed.has(item),
+        exists: await exists(path.join(this.root, item)),
+      })),
+    );
+  }
+
+  /** The files in the index that match `paths`. */
+  private async trackedFiles(paths: string[]): Promise<Set<string>> {
+    const files = new Set<string>();
+    for (const batch of batchPaths(paths)) {
+      const result = await this.run(['ls-files', '-z', '--', ...batch]);
+      if (result.code !== 0) throw new GitError('Could not read the index.', result.stderr, 'git ls-files');
+      for (const file of result.stdout.split('\0')) if (file) files.add(file);
+    }
+    return files;
   }
 
   async discard(params: GitDiscardParams): Promise<GitActionResult> {
-    const tracked = await this.run(['ls-files', '--error-unmatch', '--', params.path]);
-    if (tracked.code !== 0) {
-      const target = safeJoin(this.root, params.path);
-      if (!target) return { ok: false, message: 'Path is outside the repository.' };
-      await fs.rm(target, { recursive: true, force: true });
-      return { ok: true };
+    const target = safeJoin(this.root, params.path);
+    if (!target) return { ok: false, message: 'Path is outside the repository.' };
+    const file = literalPath(params.path);
+    const tracked = await this.run(['ls-files', '--error-unmatch', '--', file]);
+    if (tracked.code === 1) return this.discardUntracked(params.path, target);
+    if (tracked.code !== 0) return failure(tracked, `git ls-files -- ${params.path}`);
+
+    const origins = await this.renameOrigins([params]);
+    if (params.scope === 'worktree') {
+      const moved = origins.filter((item) => item.indexed && !item.exists);
+      return this.runOnPaths(['restore', '--worktree'], [params, ...moved]);
     }
 
-    const head = await this.run(['rev-parse', '--verify', 'HEAD']);
-    if (head.code !== 0) {
-      await this.run(['rm', '-r', '--cached', '--quiet', '--', params.path]);
-      const target = safeJoin(this.root, params.path);
-      if (target) await fs.rm(target, { recursive: true, force: true });
-      return { ok: true };
-    }
+    const head = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD']);
+    if (head.code === 1) return this.runOnPaths(['rm', '-r', '-f', '--quiet'], [params]);
 
-    const paths = diffPathArgs(params.path, params.origPath);
-    const args =
-      params.scope === 'worktree'
-        ? ['restore', '--worktree', '--', ...paths]
-        : ['restore', '--source=HEAD', '--staged', '--worktree', '--', ...paths];
-    const result = await this.run(args);
-    if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
-    return { ok: true };
+    const renamed = origins.filter((item) => !item.indexed);
+    const occupied = renamed.find((item) => item.exists);
+    if (occupied) {
+      const oldTarget = path.join(this.root, occupied.path);
+      if (!(await isSameFile(oldTarget, target))) {
+        return {
+          ok: false,
+          message: `“${occupied.path}” exists again as a new file. Move it away first, so it is not overwritten.`,
+        };
+      }
+      // The rename only changed case, and this file system ignores case. One restore would write the
+      // old name and then delete the new one, which is the same file.
+      await fs.rename(target, oldTarget);
+      const staged = await this.runOnPaths(['restore', '--source=HEAD', '--staged'], [params, ...renamed]);
+      return staged.ok ? this.runOnPaths(['restore', '--worktree'], renamed) : staged;
+    }
+    return this.runOnPaths(['restore', '--source=HEAD', '--staged', '--worktree'], [params, ...renamed]);
+  }
+
+  /** `git clean` leaves ignored files and nested repositories alone; report what it left. */
+  private async discardUntracked(name: string, target: string): Promise<GitActionResult> {
+    const result = await this.runOnPaths(['clean', '-f', '-d', '--quiet'], [{ path: name }]);
+    if (!result.ok || !(await exists(target))) return result;
+    if (await exists(path.join(target, '.git'))) {
+      return {
+        ok: false,
+        message: `Kept “${name}” because it is a separate Git repository. Delete the folder yourself if you no longer need it.`,
+      };
+    }
+    return { ok: true, message: `Kept the ignored files and nested repositories in “${name}”.` };
   }
 
   async stageHunks(selection: GitHunkSelection): Promise<GitActionResult> {
-    const diff = await this.getFileDiff({
-      path: selection.path,
-      origPath: selection.origPath,
-      scope: 'worktree',
-    });
-    return this.applyHunks(diff, selection.hunkIds, 'stage');
+    return this.applyHunks(await this.patchDiff(selection, 'worktree'), selection.hunkIds, 'stage');
   }
 
   async unstageHunks(selection: GitHunkSelection): Promise<GitActionResult> {
-    const diff = await this.getFileDiff({
-      path: selection.path,
-      origPath: selection.origPath,
-      scope: 'staged',
-    });
-    return this.applyHunks(diff, selection.hunkIds, 'unstage');
+    return this.applyHunks(await this.patchDiff(selection, 'staged'), selection.hunkIds, 'unstage');
   }
 
   async stageLines(selection: GitLineSelection): Promise<GitActionResult> {
-    const diff = await this.getFileDiff({
-      path: selection.path,
-      origPath: selection.origPath,
-      scope: 'worktree',
-    });
-    return this.applyLines(diff, selection.hunks, 'stage');
+    return this.applyLines(await this.patchDiff(selection, 'worktree'), selection.hunks, 'stage');
   }
 
   async unstageLines(selection: GitLineSelection): Promise<GitActionResult> {
-    const diff = await this.getFileDiff({
-      path: selection.path,
-      origPath: selection.origPath,
-      scope: 'staged',
-    });
-    return this.applyLines(diff, selection.hunks, 'unstage');
+    return this.applyLines(await this.patchDiff(selection, 'staged'), selection.hunks, 'unstage');
+  }
+
+  private async patchDiff(file: GitPathParam, scope: 'worktree' | 'staged'): Promise<FileDiff | null> {
+    const result = await this.readFileDiff({ path: file.path, origPath: file.origPath, scope });
+    return result?.bytes ?? null;
   }
 
   private async applyLines(
@@ -674,24 +719,21 @@ export class GitService {
     if (hunks.every((hunk) => hunk.lines.length === 0)) {
       return { ok: false, message: 'Select at least one line.' };
     }
+    const hunkIds = hunks.map((hunk) => hunk.hunkId);
+    if (!hasHunks(diff, hunkIds)) return { ok: false, message: STALE_SELECTION };
     const patch = buildLinePatch(diff, hunks, mode);
     if (!patch.trim()) return { ok: false, message: 'The selected lines produced an empty patch.' };
     const args =
       mode === 'stage'
         ? ['apply', '--cached', '--recount', '--whitespace=nowarn', '-']
         : ['apply', '--cached', '--reverse', '--recount', '--whitespace=nowarn', '-'];
-    const result = await this.run(args, { input: patch });
+    const result = await this.run(args, { input: Buffer.from(patch, 'latin1') });
     if (result.code === 0) return { ok: true };
     return failure(result, `git ${args.join(' ')}`);
   }
 
   async discardHunks(selection: GitHunkSelection): Promise<GitActionResult> {
-    const diff = await this.getFileDiff({
-      path: selection.path,
-      origPath: selection.origPath,
-      scope: 'worktree',
-    });
-    return this.applyHunks(diff, selection.hunkIds, 'discard');
+    return this.applyHunks(await this.patchDiff(selection, 'worktree'), selection.hunkIds, 'discard');
   }
 
   private async applyHunks(
@@ -705,6 +747,7 @@ export class GitService {
       return { ok: false, message: 'This file can only be staged as a whole.' };
     }
     if (hunkIds.length === 0) return { ok: false, message: 'Select at least one hunk.' };
+    if (!hasHunks(diff, hunkIds)) return { ok: false, message: STALE_SELECTION };
     const patch = buildPatch(diff, hunkIds);
     if (!patch.trim()) return { ok: false, message: 'The selected hunks produced an empty patch.' };
 
@@ -714,7 +757,7 @@ export class GitService {
         : mode === 'unstage'
           ? ['apply', '--cached', '--reverse', '--whitespace=nowarn', '-']
           : ['apply', '--reverse', '--whitespace=nowarn', '-'];
-    const result = await this.run(args, { input: patch });
+    const result = await this.run(args, { input: Buffer.from(patch, 'latin1') });
     if (result.code !== 0) {
       return {
         ok: false,
@@ -738,29 +781,38 @@ export class GitService {
       if (/[\r\n]/.test(author)) return { ok: false, message: 'The author must be a single line.' };
       args.push(`--author=${author}`);
     }
-    const paths = uniquePaths(params.paths ?? []);
+    const entries = params.paths ?? [];
+    // The old name of a rename is part of the commit; the source of a copy is not.
+    const origins = (await this.renameOrigins(entries)).filter((item) => !(item.indexed && item.exists));
+    const paths = [...new Set([...entries, ...origins].map((entry) => entry.path).filter(Boolean))];
     // Untracked selections need an intent-to-add index entry so `commit --only`
     // accepts their pathspec; undo it when the commit itself fails.
-    const intentToAdd: string[] = [];
-    for (const file of paths) {
-      const tracked = await this.run(['ls-files', '--error-unmatch', '--', file]);
-      if (tracked.code === 0) continue;
-      const target = safeJoin(this.root, file);
-      const stat = target ? await fs.stat(target).catch(() => null) : null;
-      if (stat?.isFile()) intentToAdd.push(file);
+    const intentToAdd: Array<{ path: string }> = [];
+    if (entries.length > 0) {
+      const tracked = await this.trackedFiles(paths);
+      for (const file of paths) {
+        const folder = file.endsWith('/') ? file : `${file}/`;
+        if (tracked.has(file) || [...tracked].some((item) => item.startsWith(folder))) continue;
+        const target = safeJoin(this.root, file);
+        if (target && (await exists(target))) intentToAdd.push({ path: file });
+      }
     }
     if (intentToAdd.length > 0) {
-      const intent = await this.run(['add', '-N', '--', ...intentToAdd]);
-      if (intent.code !== 0) return failure(intent, `git add -N -- ${intentToAdd.join(' ')}`);
+      const intent = await this.runOnPaths(['add', '-N'], intentToAdd);
+      if (!intent.ok) return intent;
     }
     if (paths.length > 0) args.push('--only');
     if (message) args.push('-m', message);
     else if (params.amend) args.push('--no-edit');
-    if (paths.length > 0) args.push('--', ...paths);
+    const pathspecs = paths.map(literalPath);
+    // One commit cannot be split up, so a long list goes through standard input (Git 2.25).
+    const fromInput = batchPaths(paths).length > 1;
+    if (fromInput) args.push('--pathspec-from-file=-', '--pathspec-file-nul');
+    else if (paths.length > 0) args.push('--', ...pathspecs);
 
-    const result = await this.run(args, { timeout: 120_000 });
+    const result = await this.run(args, fromInput ? { input: pathspecs.join('\0') } : {});
     if (result.code !== 0) {
-      if (intentToAdd.length > 0) await this.run(['reset', '-q', '--', ...intentToAdd]);
+      if (intentToAdd.length > 0) await this.runOnPaths(['reset', '-q'], intentToAdd);
       return failure(result, `git ${args.join(' ')}`);
     }
 
@@ -1340,7 +1392,7 @@ export class GitService {
       String(count),
       '--format=%H%x00%an%x00%at%x00%s%x1e',
       '--',
-      relativePath,
+      literalPath(relativePath),
     ]);
     if (result.code !== 0) {
       throw new GitError('Could not read file history.', result.stderr, `git log --follow ${relativePath}`);
@@ -1369,6 +1421,7 @@ export class GitService {
   ): Promise<GitActionResult> {
     if (params.entries.length === 0) return { ok: true };
     const errors: string[] = [];
+    const notes: string[] = [];
     for (const entry of params.entries) {
       const result = await this.discard({
         path: entry.path,
@@ -1376,35 +1429,35 @@ export class GitService {
         scope: entry.scope ?? params.scope ?? scope,
       });
       if (!result.ok) errors.push(result.stderr || result.message || entry.path);
+      else if (result.message) notes.push(result.message);
     }
-    if (errors.length === 0) return { ok: true };
+    if (errors.length === 0) return { ok: true, ...(notes.length > 0 ? { message: notes.join('\n') } : {}) };
     return {
       ok: false,
       message: `${errors.length} of ${params.entries.length} files could not be discarded.`,
-      stderr: errors.join('\n'),
+      stderr: [...errors, ...notes].join('\n'),
     };
   }
 
   async resolveConflict(params: GitResolveConflictParams): Promise<GitActionResult> {
     const flag = params.side === 'ours' ? '--ours' : '--theirs';
-    const path = params.path;
-    const take = await this.run(['checkout', flag, '--', path]);
-    if (take.code !== 0) {
-      // One side deleted the file: taking that side means removing the path.
-      const removed = await this.run(['rm', '-f', '--', path]);
-      if (removed.code === 0) return { ok: true };
-      return failure(take, `git checkout ${flag} -- ${path}`);
+    const file = literalPath(params.path);
+    const unmerged = await this.run(['ls-files', '-u', '-z', '--', file]);
+    if (unmerged.code !== 0) return failure(unmerged, `git ls-files -u -- ${params.path}`);
+    // Each record is `<mode> <sha> <stage>\t<path>`; stage 2 is ours and stage 3 is theirs.
+    const stages = unmerged.stdout.split('\0').map((record) => record.split('\t')[0]?.split(' ')[2]);
+    if (!stages.some(Boolean)) return { ok: false, message: 'This file has no conflict any more.' };
+    if (!stages.includes(params.side === 'ours' ? '2' : '3')) {
+      // That side deleted the file, so taking it means removing the path.
+      return this.runOnPaths(['rm', '-f', '--quiet'], [params]);
     }
-    const staged = await this.run(['add', '--', path]);
-    return staged.code === 0 ? { ok: true } : failure(staged, `git add -- ${path}`);
+    const take = await this.run(['checkout', flag, '--', file]);
+    if (take.code !== 0) return failure(take, `git checkout ${flag} -- ${params.path}`);
+    return this.runOnPaths(['add'], [params]);
   }
 
   async discardLines(selection: GitLineSelection): Promise<GitActionResult> {
-    const diff = await this.getFileDiff({
-      path: selection.path,
-      origPath: selection.origPath,
-      scope: 'worktree',
-    });
+    const diff = await this.patchDiff(selection, 'worktree');
     if (!diff) return { ok: false, message: 'No diff found for this file. Refresh and try again.' };
     if (diff.binary) return { ok: false, message: 'Binary files can only be discarded as a whole.' };
     if (diff.isNew || diff.isDeleted || diff.isRename) {
@@ -1413,81 +1466,66 @@ export class GitService {
     if (selection.hunks.every((hunk) => hunk.lines.length === 0)) {
       return { ok: false, message: 'Select at least one line.' };
     }
-    // Unselected additions stay as context so the reversed patch still matches
-    // the working tree when discarded lines sit next to kept ones.
+    const hunkIds = selection.hunks.map((hunk) => hunk.hunkId);
+    if (!hasHunks(diff, hunkIds)) return { ok: false, message: STALE_SELECTION };
     const patch = buildLinePatch(diff, selection.hunks, 'unstage');
     if (!patch.trim()) return { ok: false, message: 'The selected lines produced an empty patch.' };
     const args = ['apply', '--reverse', '--recount', '--whitespace=nowarn', '-'];
-    const result = await this.run(args, { input: patch });
+    const result = await this.run(args, { input: Buffer.from(patch, 'latin1') });
     if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
     return { ok: true };
   }
 
   async createPatch(params: GitPatchParams): Promise<string> {
+    return (await this.createPatchData(params)).toString('utf8');
+  }
+
+  /** The patch as bytes, for saving: text that is not UTF-8 does not survive a string. */
+  async createPatchData(params: GitPatchParams): Promise<Buffer> {
     const paths = params.paths && params.paths.length > 0 ? uniquePaths(params.paths) : [];
-    let args: string[];
+    const format = [...PATCH_FORMAT, '--binary'];
     if (params.scope === 'commit') {
       const sha = assertSha(params.sha ?? '');
-      args = ['show', '--format=fuller', '--patch', '--binary', '--no-color', '--no-ext-diff', sha];
-      if (paths.length > 0) args.push('--', ...paths);
-    } else if (params.scope === 'staged') {
-      args = ['diff', '--cached', '--no-color', '--no-ext-diff', '--binary', '--full-index'];
-      if (paths.length > 0) args.push('--', ...paths);
-    } else {
-      const head = await this.run(['rev-parse', '--verify', 'HEAD']);
-      args = [
-        'diff',
-        '--no-color',
-        '--no-ext-diff',
-        '--binary',
-        '--full-index',
-        head.code === 0 ? 'HEAD' : '--cached',
-      ];
-      if (paths.length > 0) args.push('--', ...paths);
+      const args = ['show', '--format=fuller', '--patch', ...format, sha, '--', ...paths.map(literalPath)];
+      return Buffer.from(await this.readPatch(args), 'latin1');
     }
-    const result = await this.run(args);
+
+    let args = ['diff', ...format, '--full-index', '--cached'];
+    if (params.scope !== 'staged') {
+      const head = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD']);
+      args = ['diff', ...format, '--full-index', head.code === 0 ? 'HEAD' : '--cached'];
+    }
+    const batches = paths.length > 0 ? batchPaths(paths) : [[]];
+    const chunks: string[] = [];
+    for (const batch of batches) chunks.push(await this.readPatch([...args, '--', ...batch]));
+
+    if (params.scope === 'local') {
+      // `git diff` omits untracked files; add them so a local patch can be applied elsewhere.
+      for (const batch of batches) {
+        const others = await this.run(['ls-files', '--others', '--exclude-standard', '-z', '--', ...batch]);
+        for (const file of others.stdout.split('\0')) {
+          const target = file ? safeJoin(this.root, file) : null;
+          const stat = target ? await fs.stat(target).catch(() => null) : null;
+          if (!stat?.isFile()) continue;
+          const added = ['diff', ...format, '--full-index', '--no-index', '--', '/dev/null', file];
+          chunks.push(await this.readPatch(added));
+        }
+      }
+    }
+    return Buffer.from(chunks.join(''), 'latin1');
+  }
+
+  private async readPatch(args: string[]): Promise<string> {
+    const result = await this.run(args, { encoding: 'latin1' });
+    // `--no-index` exits with 1 when the files differ.
     if (result.code !== 0 && result.code !== 1) {
       throw new GitError('Could not create the patch.', result.stderr, `git ${args.join(' ')}`);
     }
-    if (params.scope !== 'local') return result.stdout;
-    // `git diff` omits untracked files; add them so a local patch can be applied elsewhere.
-    let untracked: string[] = [];
-    if (paths.length > 0) {
-      for (const file of paths) {
-        const tracked = await this.run(['ls-files', '--error-unmatch', '--', file]);
-        if (tracked.code !== 0) untracked.push(file);
-      }
-    } else {
-      const others = await this.run(['ls-files', '--others', '--exclude-standard']);
-      if (others.code === 0)
-        untracked = others.stdout
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean);
-    }
-    const chunks = [result.stdout];
-    for (const file of untracked) {
-      const target = safeJoin(this.root, file);
-      const stat = target ? await fs.stat(target).catch(() => null) : null;
-      if (!stat?.isFile()) continue;
-      const extra = await this.run([
-        'diff',
-        '--no-color',
-        '--no-ext-diff',
-        '--binary',
-        '--full-index',
-        '--no-index',
-        '--',
-        '/dev/null',
-        file,
-      ]);
-      if ((extra.code === 0 || extra.code === 1) && extra.stdout.trim()) chunks.push(extra.stdout);
-    }
-    return chunks.filter((chunk) => chunk.trim()).join('\n');
+    return result.stdout;
   }
 
-  async applyPatch(patch: string): Promise<GitApplyPatchResult> {
-    if (!patch.trim()) return { ok: false, message: 'The patch is empty.' };
+  async applyPatch(patch: string | Buffer): Promise<GitApplyPatchResult> {
+    if (!patch.toString('latin1').trim()) return { ok: false, message: 'The patch is empty.' };
     const args = ['apply', '--whitespace=nowarn', '--binary', '-'];
     const result = await this.run(args, { input: patch });
     if (result.code !== 0) return failure(result, 'git apply');
@@ -1591,18 +1629,19 @@ export class GitService {
     reverse: boolean,
   ): Promise<GitActionResult> {
     const { revision, base } = await this.commitDiffBase(params.sha);
-    const paths = diffPathArgs(params.path, params.origPath);
+    const paths = diffPathArgs(params.path, params.origPath).map(literalPath);
     const args = base
-      ? ['diff', '--no-color', '--no-ext-diff', '--binary', base, revision, '--', ...paths]
-      : ['show', '--format=', '--no-color', '--no-ext-diff', '--binary', revision, '--', ...paths];
-    const patch = await this.run(args);
+      ? ['diff', ...PATCH_FORMAT, '--binary', base, revision, '--', ...paths]
+      : ['show', '--format=', ...PATCH_FORMAT, '--binary', revision, '--', ...paths];
+    const patch = await this.run(args, { encoding: 'latin1' });
     if (patch.code !== 0) return failure(patch, `git ${args.join(' ')}`);
     if (!patch.stdout.trim()) return { ok: false, message: 'This commit has no changes for this file.' };
     const applyArgs = ['apply', ...(reverse ? ['--reverse'] : []), '--whitespace=nowarn', '--3way', '-'];
-    let result = await this.run(applyArgs, { input: patch.stdout });
+    const input = Buffer.from(patch.stdout, 'latin1');
+    let result = await this.run(applyArgs, { input });
     if (result.code !== 0 && /3-way|--3way/i.test(result.stderr)) {
       result = await this.run(['apply', ...(reverse ? ['--reverse'] : []), '--whitespace=nowarn', '-'], {
-        input: patch.stdout,
+        input,
       });
     }
     return result.code === 0 ? { ok: true } : failure(result, 'git apply');
@@ -2080,10 +2119,53 @@ function diffPathArgs(filePath: string, origPath?: string): string[] {
   return args;
 }
 
+/** Git reads names like `[id].tsx` or `:name` as patterns; this marks them as plain names. */
+function literalPath(file: string): string {
+  return /^:|[*?[\\]/.test(file) ? `:(literal)${file}` : file;
+}
+
+/** Windows allows about 32,000 characters per command line, other systems far more. */
+const MAX_PATH_BYTES = process.platform === 'win32' ? 24_000 : 400_000;
+
+export function batchPaths(paths: string[], limit = MAX_PATH_BYTES): string[][] {
+  const batches: string[][] = [];
+  let size = limit;
+  for (const file of new Set(paths.filter(Boolean))) {
+    const spec = literalPath(file);
+    // Room for the separator and quotes.
+    const length = Buffer.byteLength(spec) + 3;
+    if (size + length > limit) {
+      batches.push([]);
+      size = 0;
+    }
+    batches.at(-1)!.push(spec);
+    size += length;
+  }
+  return batches;
+}
+
+function hasHunks(diff: FileDiff, ids: string[]): boolean {
+  return ids.every((id) => diff.hunks.some((hunk) => hunk.id === id));
+}
+
+/** An absolute path below the repository root, or null. The root itself is never a valid target. */
 function safeJoin(root: string, relative: string): string | null {
   const resolved = path.resolve(root, relative);
-  const normalizedRoot = path.resolve(root) + path.sep;
-  return resolved.startsWith(normalizedRoot) || resolved === path.resolve(root) ? resolved : null;
+  const inside = path.relative(path.resolve(root), resolved);
+  if (!inside || inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside))
+    return null;
+  return resolved;
+}
+
+async function exists(target: string): Promise<boolean> {
+  return (await fs.lstat(target).catch(() => null)) !== null;
+}
+
+async function isSameFile(first: string, second: string): Promise<boolean> {
+  const [a, b] = await Promise.all(
+    [first, second].map((file) => fs.lstat(file, { bigint: true }).catch(() => null)),
+  );
+  return !!a && !!b && a.ino === b.ino && a.dev === b.dev;
 }
 
 async function synthesizeUntrackedDiff(root: string, relative: string): Promise<FileDiff | null> {
