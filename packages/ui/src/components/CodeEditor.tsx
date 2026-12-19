@@ -271,13 +271,14 @@ export const CodeEditor = forwardRef(function CodeEditor(
       view.destroy();
       viewRef.current = null;
     };
-    // The editor is created once; language, read-only and value are synchronized below.
+    // oxlint-disable-next-line react/exhaustive-deps -- created once; the effects below keep it in sync
   }, []);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({ effects: languageCompartment.current.reconfigure(languageExtensions()) });
+    // oxlint-disable-next-line react/exhaustive-deps -- languageExtensions reads only these values
   }, [language, schema, defaultSchema]);
 
   useEffect(() => {
@@ -286,6 +287,7 @@ export const CodeEditor = forwardRef(function CodeEditor(
     view.dispatch({
       effects: readOnlyCompartment.current.reconfigure(readOnlyExtensions()),
     });
+    // oxlint-disable-next-line react/exhaustive-deps -- readOnlyExtensions reads only this value
   }, [readOnly]);
 
   useEffect(() => {

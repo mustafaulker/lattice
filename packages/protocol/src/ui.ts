@@ -36,7 +36,7 @@ const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 /** Clamps untrusted settings (including NaN from a malformed settings.json). */
 export function normalizeUiConfig(input?: Partial<UiConfig> | null): UiConfig {
-  const base = { ...DEFAULT_UI_CONFIG, ...(input ?? {}) };
+  const base = { ...DEFAULT_UI_CONFIG, ...input };
   const density =
     base.density === 'compact' || base.density === 'roomy' ? base.density : DEFAULT_UI_CONFIG.density;
   return {

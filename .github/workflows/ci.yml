@@ -34,11 +34,12 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - name: Check formatting and types
+      - name: Check formatting, types and lint
         if: runner.os == 'Linux'
         run: |
           npm run format:check
           npm run typecheck
+          npm run lint
       - name: Test
         run: npm test
         env:

@@ -445,6 +445,8 @@ function renderHunkLines(
               type="button"
               className={`git-line-check ${chosen.has(index) ? 'on' : ''}`}
               title="Include this line"
+              aria-label="Include this line"
+              aria-pressed={chosen.has(index)}
               onClick={() => onToggleLine(hunk.id, index)}
             />
           </span>

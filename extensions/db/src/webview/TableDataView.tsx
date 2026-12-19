@@ -177,6 +177,7 @@ export function TableDataView({ tab }: { tab: TableTab }) {
           .includes(needle.trim().toLowerCase());
       }),
     );
+    // oxlint-disable-next-line react/exhaustive-deps -- cellValue reads only these parts of the tab
   }, [data, rows, filters, tab.inserts, tab.edits]);
 
   const visibleColumns = useMemo<VisibleColumn[]>(() => {
@@ -854,7 +855,7 @@ function CellEditor({
       {datalist && (
         <datalist id="db-fk-values">
           {datalist.map((item) => (
-            <option key={item} value={item} />
+            <option key={item} value={item} aria-label={item} />
           ))}
         </datalist>
       )}

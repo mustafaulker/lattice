@@ -1609,7 +1609,7 @@ function execGit(cwd: string, args: string[], options: GitRunOptions = {}): Prom
       args,
       {
         cwd,
-        env: { ...BASE_ENV, ...(options.env ?? {}) },
+        env: { ...BASE_ENV, ...options.env },
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
         timeout: options.timeout ?? 45_000,

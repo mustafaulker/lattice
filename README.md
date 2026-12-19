@@ -15,7 +15,7 @@ Search for **Lattice Git** or **Lattice Database** in the Extensions view. To in
 
 ```bash
 npm ci
-npm run verify   # typecheck and unit tests
+npm run verify   # typecheck, lint and unit tests
 npm run package  # build both VSIX files into dist/
 ```
 

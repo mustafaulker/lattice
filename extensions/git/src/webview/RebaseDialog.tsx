@@ -159,9 +159,7 @@ export function RebaseDialog({
           <Button
             variant="primary"
             icon="check"
-            disabled={
-              busy || invalidSquash || rows.length === 0 || rows.every((row) => row.action === 'drop')
-            }
+            disabled={busy || invalidSquash || rows.every((row) => row.action === 'drop')}
             onClick={() => void submit()}
           >
             Start Rebase

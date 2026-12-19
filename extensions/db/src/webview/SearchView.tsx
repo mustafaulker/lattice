@@ -22,7 +22,7 @@ export function SearchView({ tab }: { tab: SearchTab }) {
     return () => {
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [text]);
+  }, [tab.id, text]);
 
   const groups = useMemo(() => {
     const map = new Map<string, DbSearchHit[]>();

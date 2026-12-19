@@ -804,6 +804,7 @@ function LogFilterBar({
   const [draft, setDraft] = useState(() => filterDraft(filter));
   useEffect(() => {
     setDraft(filterDraft(filter));
+    // oxlint-disable-next-line react/exhaustive-deps -- the filter object is new on every render
   }, [
     filter.author,
     filter.since,

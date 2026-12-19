@@ -479,7 +479,7 @@ function toCsv(columns: QueryColumn[], rows: (string | null)[][]): string {
   const escape = (value: string | null): string => {
     if (value === null) return '';
     // Neutralise spreadsheet formulas while keeping the value readable.
-    const formula = /^[=+@\t\r]/.test(value) || (/^-/.test(value) && !/^-?\d+(\.\d+)?$/.test(value));
+    const formula = /^[=+@\t\r]/.test(value) || (value.startsWith('-') && !/^-?\d+(\.\d+)?$/.test(value));
     const safe = formula ? `'${value}` : value;
     if (/[",\n\r]/.test(safe)) return `"${safe.replace(/"/g, '""')}"`;
     return safe;

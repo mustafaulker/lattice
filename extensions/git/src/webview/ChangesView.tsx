@@ -93,12 +93,14 @@ export function ChangesView() {
         scope: unstaged.includes(first) ? 'worktree' : 'staged',
       });
     }
+    // oxlint-disable-next-line react/exhaustive-deps -- reacts to new file lists, not to the selection it sets
   }, [repo.entries]);
 
   useEffect(() => {
     if (multi.count === 0) return;
     const keys = new Set([...stagedOrder, ...unstagedOrder]);
     if ([...multi.selected].some((key) => !keys.has(key))) multi.clear();
+    // oxlint-disable-next-line react/exhaustive-deps -- drops stale keys only when the file list changes
   }, [repo.entries]);
 
   const openFileMenu = (event: React.MouseEvent, entry: GitStatusEntry, scope: 'worktree' | 'staged') => {

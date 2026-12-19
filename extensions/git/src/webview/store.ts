@@ -824,7 +824,7 @@ export const useGit = create<GitUiState>((set, get) => ({
 
   setMessage(message) {
     set({ message });
-    bridge.setState({ ...(bridge.getState<Record<string, unknown>>() ?? {}), message });
+    bridge.setState({ ...bridge.getState<Record<string, unknown>>(), message });
   },
   setAmend(value) {
     set({ amend: value });

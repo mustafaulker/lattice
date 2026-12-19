@@ -99,6 +99,7 @@ export function ContextMenu({
   useLayoutEffect(() => {
     ref.current?.focus();
     setActive(enabledIndexes[0] ?? -1);
+    // oxlint-disable-next-line react/exhaustive-deps -- only when the menu opens
   }, []);
 
   useLayoutEffect(() => {
@@ -152,10 +153,9 @@ export function ContextMenu({
         const sub = subEnabled(openSub);
         if (openSub !== null && sub.length > 0 && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
           event.preventDefault();
-          if (sub.length === 0) return;
           const current = sub.indexOf(subActive);
           const step = event.key === 'ArrowDown' ? 1 : -1;
-          focusSub(sub[(current + step + sub.length) % sub.length]);
+          focusSub(sub[(current + step + sub.length) % sub.length]!);
           return;
         }
         if (openSub !== null && event.key === 'ArrowLeft') {

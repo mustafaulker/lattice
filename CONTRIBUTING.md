@@ -6,7 +6,7 @@ Requires Node.js 22.12 or newer.
 
 ```bash
 npm ci                    # also enables the commit hook
-npm run verify            # typecheck and unit tests
+npm run verify            # typecheck, lint and unit tests
 npm run format            # format files
 npm run package           # build both VSIX files into dist/
 npm run smoke:host        # load the bundled extensions

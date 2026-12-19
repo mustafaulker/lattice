@@ -340,7 +340,7 @@ export const useDb = create<DbUiState>((set, get) => ({
       initialized: true,
       connections: payload.connections,
       groups: payload.groups ?? get().groups,
-      config: { ...payload.config, ui: { ...DEFAULT_UI_CONFIG, ...(payload.config?.ui ?? {}) } },
+      config: { ...payload.config, ui: { ...DEFAULT_UI_CONFIG, ...payload.config?.ui } },
       version: payload.version ?? '',
       workspace: payload.workspace,
       lastConnectionId: payload.lastConnectionId,
@@ -349,7 +349,7 @@ export const useDb = create<DbUiState>((set, get) => ({
   },
 
   applyConfig(input) {
-    set({ config: { ...input, ui: { ...DEFAULT_UI_CONFIG, ...(input?.ui ?? {}) } } });
+    set({ config: { ...input, ui: { ...DEFAULT_UI_CONFIG, ...input?.ui } } });
   },
 
   setWorkspace(name) {
@@ -1155,7 +1155,7 @@ export const useDb = create<DbUiState>((set, get) => ({
     const original =
       tab.data.rows[rowIndex]?.[tab.data.columns.findIndex((item) => item.name === column)] ?? null;
     const edits = { ...tab.edits };
-    const row = { ...(edits[rowId] ?? {}) };
+    const row = { ...edits[rowId] };
     if (value === original) delete row[column];
     else row[column] = value;
     if (Object.keys(row).length === 0) delete edits[rowId];
