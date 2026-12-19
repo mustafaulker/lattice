@@ -19,7 +19,7 @@
     "@codemirror/view": "^6.44.3",
     "@lattice/protocol": "*",
     "@lezer/highlight": "^1.2.5",
-    "@tanstack/react-virtual": "^3.14.34",
+    "@tanstack/react-virtual": "^3.15.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }
