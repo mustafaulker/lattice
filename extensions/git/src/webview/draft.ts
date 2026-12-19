@@ -3,6 +3,11 @@ import type { GitCommitDraft, GitRepoState } from '@lattice/protocol';
 type DraftRepo = Pick<GitRepoState, 'head' | 'commitTemplate'>;
 type CommitText = Pick<GitCommitDraft, 'message' | 'amend' | 'author'>;
 
+/** The message without an untouched template, which is neither a message nor a reason to amend one. */
+export function typedMessage(state: { message: string; repo: DraftRepo | null }): string {
+  return state.message.trim() === (state.repo?.commitTemplate ?? '').trim() ? '' : state.message;
+}
+
 /** What the host should keep, or null when nothing was entered. */
 export function draftOf(repo: DraftRepo, { message, amend, author }: CommitText): GitCommitDraft | null {
   const typed = message.trim() !== (repo.commitTemplate ?? '').trim() && message.trim() !== '';

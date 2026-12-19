@@ -66,7 +66,7 @@ export class GitPanel {
   private readonly revisionProvider: vscode.Disposable;
   private disposed = false;
   private pending = 0;
-  private readonly undo = new UndoLog();
+  private readonly undo = new UndoLog((reason) => this.confirmLoss(reason));
   private lastPatch: { text: string; bytes: Buffer } | undefined;
 
   static show(
@@ -358,8 +358,20 @@ export class GitPanel {
         return this.service.merge(p as unknown as GitMergeParams);
       case GIT_METHODS.rebase:
         return this.service.rebase(p as unknown as GitRebaseParams);
-      case GIT_METHODS.abortOperation:
-        return this.service.abortOperation();
+      case GIT_METHODS.abortOperation: {
+        const { operation } = await this.service.getState();
+        const confirmed = await this.confirm(
+          `Abort the ${operation ?? 'operation'}?`,
+          operation === 'merge'
+            ? 'You can undo this right afterwards.'
+            : 'Conflicts you have resolved are lost.',
+          undefined,
+          'Abort',
+        );
+        if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
+        const action = () => this.service.abortOperation();
+        return operation === 'merge' ? this.undo.hard(this.service, 'HEAD', action) : action();
+      }
       case GIT_METHODS.cherryPick:
         return this.service.cherryPick(String(p.sha));
       case GIT_METHODS.cherryPickMany:
@@ -382,7 +394,7 @@ export class GitPanel {
         return this.service.revertFile(target);
       }
       case GIT_METHODS.rewordCommit:
-        return this.undo.head(this.service, false, () =>
+        return this.undo.history(this.service, () =>
           this.service.rewordCommit(String(p.sha), String(p.message)),
         );
       case GIT_METHODS.fixupCommit: {
@@ -394,7 +406,7 @@ export class GitPanel {
           'Fixup',
         );
         if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
-        return this.undo.head(this.service, false, () => this.service.fixupCommit(fixup));
+        return this.undo.history(this.service, () => this.service.fixupCommit(fixup));
       }
       case GIT_METHODS.squashCommits: {
         const squash = p as unknown as GitSquashParams;
@@ -405,7 +417,7 @@ export class GitPanel {
           'Squash',
         );
         if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
-        return this.undo.head(this.service, false, () => this.service.squashCommits(squash));
+        return this.undo.history(this.service, () => this.service.squashCommits(squash));
       }
       case GIT_METHODS.dropCommits: {
         const drop = p as unknown as GitDropParams;
@@ -416,7 +428,7 @@ export class GitPanel {
           'Drop',
         );
         if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
-        return this.undo.head(this.service, false, () => this.service.dropCommits(drop));
+        return this.undo.history(this.service, () => this.service.dropCommits(drop));
       }
       case GIT_METHODS.rebasePlan:
         return this.service.rebasePlan(p as unknown as GitRebasePlanParams);
@@ -429,7 +441,7 @@ export class GitPanel {
           'Start Rebase',
         );
         if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
-        return this.undo.head(this.service, false, () => this.service.interactiveRebase(rebase));
+        return this.undo.history(this.service, () => this.service.interactiveRebase(rebase));
       }
       case GIT_METHODS.continueOperation:
         return this.service.continueOperation();
@@ -447,9 +459,9 @@ export class GitPanel {
         );
         if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
         const action = () => this.service.reset(reset);
-        return reset.mode === 'soft' || reset.mode === 'mixed'
-          ? this.undo.index(this.service, action)
-          : this.undo.head(this.service, reset.mode === 'hard', action);
+        if (reset.mode === 'hard') return this.undo.hard(this.service, reset.sha, action);
+        if (reset.mode === 'keep') return this.undo.history(this.service, action);
+        return this.undo.index(this.service, reset.sha, reset.mode, action);
       }
       case GIT_METHODS.createTag:
         return this.service.createTag(p as unknown as GitTagParams);
@@ -471,13 +483,13 @@ export class GitPanel {
           const confirmed = await this.confirm(
             'Drop this stash?',
             'You can undo this right afterwards.',
-            `git stash drop stash@{${stash.index ?? 0}}`,
+            undefined,
             'Drop',
           );
           if (!confirmed) return { ok: false, message: 'Cancelled.' } satisfies GitActionResult;
           return this.undo.stashDrop(
             this.service,
-            stash.index ?? 0,
+            String(stash.sha),
             async () => (await this.service.stash(stash)) as GitActionResult,
           );
         }
@@ -596,7 +608,9 @@ export class GitPanel {
         await this.service.clearConsole();
         return { ok: true };
       case GIT_METHODS.resolveConflict:
-        return this.service.resolveConflict(p as unknown as Parameters<GitService['resolveConflict']>[0]);
+        return this.undo.files(this.service, [String(p.path)], () =>
+          this.service.resolveConflict(p as unknown as Parameters<GitService['resolveConflict']>[0]),
+        );
       case GIT_METHODS.undo:
         return this.undo.run(String(p.token));
       case GIT_METHODS.insights:
@@ -668,6 +682,15 @@ export class GitPanel {
       default:
         throw new Error(`Unknown method: ${method}`);
     }
+  }
+
+  private async confirmLoss(reason: string): Promise<boolean> {
+    const choice = await vscode.window.showWarningMessage(
+      'This cannot be undone. Continue?',
+      { modal: true, detail: reason },
+      'Continue',
+    );
+    return choice === 'Continue';
   }
 
   private async confirm(

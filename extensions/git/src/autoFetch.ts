@@ -207,6 +207,7 @@ export class AutoFetcher {
       let error: string | null = null;
       try {
         const result = await service.fetch({
+          background: true,
           ...(remote ? { remote } : {}),
           all: config.mode === 'all',
           prune: config.prune,

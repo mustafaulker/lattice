@@ -718,7 +718,7 @@ function CommitPanel() {
                 recentEntries(recent).map((subject) => ({
                   label: subject,
                   icon: 'git-commit',
-                  onSelect: () => useGit.getState().setMessage(subject),
+                  onSelect: () => useGit.getState().replaceMessage(subject),
                 })),
               )
             }

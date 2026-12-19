@@ -208,26 +208,26 @@ export function Header() {
       label: 'Pop Latest',
       icon: 'arrow-up',
       disabled: stashEntries.length === 0,
-      onSelect: () => void useGit.getState().stashAction('pop', 0),
+      onSelect: () => void useGit.getState().stashAction('pop', stashEntries[0]),
     },
     {
       label: 'Apply Latest',
       icon: 'arrow-down',
       disabled: stashEntries.length === 0,
-      onSelect: () => void useGit.getState().stashAction('apply', 0),
+      onSelect: () => void useGit.getState().stashAction('apply', stashEntries[0]),
     },
     {
       label: 'Drop Latest',
       icon: 'trash',
       danger: true,
       disabled: stashEntries.length === 0,
-      onSelect: () => void useGit.getState().stashAction('drop', 0),
+      onSelect: () => void useGit.getState().stashAction('drop', stashEntries[0]),
     },
     ...(stashEntries.length > 0 ? ([{ separator: true }] as MenuEntry[]) : []),
     ...stashEntries.slice(0, 8).map<MenuEntry>((entry) => ({
       label: `${entry.message} · ${displayTime(entry.time)}`,
       icon: 'stash',
-      onSelect: () => void useGit.getState().stashAction('apply', entry.index),
+      onSelect: () => void useGit.getState().stashAction('apply', entry),
     })),
   ];
 

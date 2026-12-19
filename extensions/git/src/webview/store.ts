@@ -29,7 +29,7 @@ import type {
 import { GIT_METHODS, normalizeAutoFetchConfig, normalizeUiConfig } from '@lattice/protocol';
 import { bridge, errorDetail, type ToastItem } from '@lattice/ui/core';
 import { carrySelection, sameDiff } from './diffSelection';
-import { remainingMessage, restoreDraft } from './draft';
+import { remainingMessage, restoreDraft, typedMessage } from './draft';
 import { configureDates, fileName, shortSha } from './format';
 import { historySignature, repoSignature } from './stateSignature';
 
@@ -199,6 +199,8 @@ interface GitUiState {
   handleOpenView(view: GitOpenViewPayload): Promise<void>;
   goToRevision(input: string): Promise<void>;
   setMessage(message: string): void;
+  /** Puts an earlier message in the box; the typed one can be brought back. */
+  replaceMessage(message: string): void;
   setAmend(value: boolean): void;
   setSignoff(value: boolean): void;
   setAuthor(value: string): void;
@@ -257,7 +259,7 @@ interface GitUiState {
   createTag(sha?: string): Promise<void>;
   deleteTag(name: string): Promise<void>;
   stashPush(includeUntracked?: boolean): Promise<void>;
-  stashAction(action: 'pop' | 'apply' | 'drop', index: number): Promise<void>;
+  stashAction(action: 'pop' | 'apply' | 'drop', entry: GitStashEntry | undefined): Promise<void>;
   addWorktree(branchName?: string): Promise<void>;
   removeWorktree(path: string): Promise<void>;
   createPatch(params: Pick<GitPatchParams, 'scope' | 'sha' | 'paths'>, mode: 'copy' | 'save'): Promise<void>;
@@ -908,6 +910,15 @@ export const useGit = create<GitUiState>((set, get) => ({
   setMessage(message) {
     set({ message });
   },
+  replaceMessage(message) {
+    const typed = typedMessage(get());
+    set({ message });
+    if (!typed.trim() || typed === message) return;
+    get().toast('info', 'Commit message replaced.', undefined, {
+      label: 'Undo',
+      run: () => set({ message: typed }),
+    });
+  },
   setAmend(value) {
     set({ amend: value });
   },
@@ -1076,7 +1087,11 @@ export const useGit = create<GitUiState>((set, get) => ({
       get().toast('warning', 'Select at least one line.');
       return;
     }
-    const result = await get().runAction(GIT_METHODS.discardLines, { ...selection, hunks });
+    const result = await get().runAction(
+      GIT_METHODS.discardLines,
+      { ...selection, hunks },
+      'Discarded the selected lines.',
+    );
     if (result.ok) set({ lineSelection: {} });
   },
 
@@ -1097,24 +1112,25 @@ export const useGit = create<GitUiState>((set, get) => ({
     if (mode === 'discard') {
       const confirmed = await bridge.request<boolean>(GIT_METHODS.confirm, {
         title: 'Discard the selected hunks?',
-        detail: 'The selected changes will be removed from the working tree.',
+        detail: 'You can undo this right afterwards.',
         command: 'git apply --reverse (selected hunks)',
         confirmLabel: 'Discard',
       });
       if (!confirmed) return;
     }
-    const result = await get().runAction(method, {
-      path: selection.path,
-      origPath: selection.origPath,
-      hunkIds,
-    });
+    const result = await get().runAction(
+      method,
+      { path: selection.path, origPath: selection.origPath, hunkIds },
+      mode === 'discard' ? 'Discarded the selected hunks.' : undefined,
+    );
     // The picked hunks are gone; start over with the rest selected.
     if (result.ok) set({ changesSelectedHunks: get().changesDiff?.hunks.map((hunk) => hunk.id) ?? [] });
   },
 
   async commit(push) {
-    const { message, amend, signoff, author, runHooks, busy } = get();
+    const { amend, signoff, author, runHooks, busy } = get();
     if (busy) return;
+    const message = typedMessage(get());
     if (!message.trim() && !amend) {
       get().toast('warning', 'Enter a commit message.');
       return;
@@ -1142,7 +1158,18 @@ export const useGit = create<GitUiState>((set, get) => ({
 
   async commitSelected(entries) {
     if (entries.length === 0) return;
-    let { message } = get();
+    const partly = entries.filter(
+      ({ index, worktree, status }) => index !== '.' && worktree !== '.' && status !== 'untracked',
+    );
+    if (partly.length > 0) {
+      const confirmed = await bridge.request<boolean>(GIT_METHODS.confirm, {
+        title: 'Commit unstaged changes too?',
+        detail: `Only partly staged: ${partly.map(({ path }) => fileName(path)).join(', ')}`,
+        confirmLabel: 'Commit',
+      });
+      if (!confirmed) return;
+    }
+    let message = typedMessage(get());
     if (!message.trim()) {
       const input = await get().input('Commit message', '');
       if (!input || !input.trim()) return;
@@ -1363,14 +1390,15 @@ export const useGit = create<GitUiState>((set, get) => ({
       ),
     );
   },
-  async stashAction(action, index) {
+  async stashAction(action, entry) {
+    if (!entry) return;
     const label =
       action === 'pop'
         ? 'Applied and dropped stash.'
         : action === 'apply'
           ? 'Applied stash.'
           : 'Dropped stash.';
-    await get().runAction(GIT_METHODS.stash, { action, index }, label);
+    await get().runAction(GIT_METHODS.stash, { action, sha: entry.sha }, label);
   },
   async addWorktree(branchName) {
     const add = async (branch: string): Promise<GitActionResult> => {

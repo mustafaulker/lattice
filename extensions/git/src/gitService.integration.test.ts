@@ -242,7 +242,7 @@ describe('GitService against a real repository', () => {
     expect(state.stashCount).toBeGreaterThanOrEqual(1);
     const entries = await git.stash({ action: 'list' });
     expect(Array.isArray(entries)).toBe(true);
-    const popped = await git.stash({ action: 'pop', index: 0 });
+    const popped = await git.stash({ action: 'pop', sha: (entries as { sha: string }[])[0]!.sha });
     expect('ok' in popped && popped.ok).toBe(true);
     expect(await readFile(join(root, 'a.txt'), 'utf8')).toContain('stashed');
   });

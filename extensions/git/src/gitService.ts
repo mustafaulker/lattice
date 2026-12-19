@@ -1,4 +1,4 @@
-import { execFile, type ExecFileException } from 'node:child_process';
+import { execFile, spawn, type ExecFileException } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -88,6 +88,8 @@ export interface GitFetchOptions {
   /** Tag handling: Git's default auto-follow, `--tags` or `--no-tags`. */
   tags?: GitAutoFetchTags;
   timeoutMs?: number;
+  /** Runs without the user asking for it. */
+  background?: boolean;
 }
 
 const REF_FORMAT =
@@ -138,6 +140,9 @@ const UNLIMITED_COMMANDS = new Set([
 ]);
 
 const READ_TIMEOUT_MS = 45_000;
+/** Discards and resets leave work inside submodules alone. */
+const KEEP_SUBMODULES = ['submodule.recurse=false'];
+const NO_GIT = 'Git was not found on the PATH.';
 
 /** Fixed `a/` and `b/` prefixes, because hunks are applied again and users can configure others. */
 const PATCH_FORMAT = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/'];
@@ -275,6 +280,29 @@ export class GitService {
       this.recordConsole(args, result, Date.now() - started);
     }
     return result;
+  }
+
+  /** Writes the output of a command to a file, for content of any size. */
+  async runToFile(args: string[], target: string): Promise<GitCommandResult> {
+    const command = await gitCommand();
+    if (!command) return { stdout: '', stderr: NO_GIT, code: -1 };
+    const file = await fs.open(target, 'wx');
+    try {
+      return await new Promise((resolve) => {
+        const child = spawn(command, [...GIT_PREFIX, ...args], {
+          cwd: this.root,
+          env: BASE_ENV,
+          stdio: ['ignore', file.fd, 'pipe'],
+          windowsHide: true,
+        });
+        let stderr = '';
+        child.stderr!.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+        child.once('error', (error) => resolve({ stdout: '', stderr: error.message, code: -1 }));
+        child.once('close', (code) => resolve({ stdout: '', stderr, code: code ?? -1 }));
+      });
+    } finally {
+      await file.close();
+    }
   }
 
   private recordConsole(args: string[], result: GitCommandResult, durationMs: number): GitConsoleEntry {
@@ -648,7 +676,7 @@ export class GitService {
   /** Runs `git <args> -- <paths>`, split up where one command line could not hold every path. */
   private async runOnPaths(args: string[], entries: Array<{ path: string }>): Promise<GitActionResult> {
     for (const batch of batchPaths(entries.map((entry) => entry.path))) {
-      const result = await this.run([...args, '--', ...batch]);
+      const result = await this.run([...args, '--', ...batch], { config: KEEP_SUBMODULES });
       if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
     }
     return { ok: true };
@@ -766,7 +794,7 @@ export class GitService {
     }
     const hunkIds = hunks.map((hunk) => hunk.hunkId);
     if (!hasHunks(diff, hunkIds)) return { ok: false, message: STALE_SELECTION };
-    const patch = buildLinePatch(diff, hunks, mode);
+    const patch = buildLinePatch(withoutMode(diff), hunks, mode);
     if (!patch.trim()) return { ok: false, message: 'The selected lines produced an empty patch.' };
     const args =
       mode === 'stage'
@@ -793,7 +821,7 @@ export class GitService {
     }
     if (hunkIds.length === 0) return { ok: false, message: 'Select at least one hunk.' };
     if (!hasHunks(diff, hunkIds)) return { ok: false, message: STALE_SELECTION };
-    const patch = buildPatch(diff, hunkIds);
+    const patch = buildPatch(withoutMode(diff), hunkIds);
     if (!patch.trim()) return { ok: false, message: 'The selected hunks produced an empty patch.' };
 
     const args =
@@ -909,7 +937,11 @@ export class GitService {
     if (options.prune ?? true) args.push('--prune');
     if (options.remote) args.push(assertRef(options.remote));
     else if (options.all ?? true) args.push('--all');
-    const result = await this.run(args, { timeout: options.timeoutMs ?? 180_000 });
+    // A pull that starts in the meantime reads FETCH_HEAD, so leave it alone (Git 2.29).
+    const background = options.background ? ['--no-write-fetch-head'] : [];
+    const run = (extra: string[]) => this.run([...args, ...extra], { timeout: options.timeoutMs ?? 180_000 });
+    let result = await run(background);
+    if (options.background && result.code === 129) result = await run([]);
     if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
     return { ok: true, message: result.stderr.trim() };
   }
@@ -1410,6 +1442,13 @@ export class GitService {
     const result = await this.run(args, { env, config });
     if (result.code === 0) {
       await this.cleanupRebaseHelper();
+      if (/autostash resulted in conflicts/i.test(result.stdout + result.stderr)) {
+        return {
+          ok: false,
+          message: 'The commits were changed, but your uncommitted changes conflict. The stash has a copy.',
+          stderr: result.stderr.trim(),
+        };
+      }
       return { ok: true, message: result.stdout.trim() || result.stderr.trim() };
     }
     const after = await this.getState();
@@ -1426,7 +1465,7 @@ export class GitService {
           : params.mode === 'keep'
             ? '--keep'
             : '--mixed';
-    const result = await this.run(['reset', flag, assertSha(params.sha)]);
+    const result = await this.run(['reset', flag, assertSha(params.sha)], { config: KEEP_SUBMODULES });
     return result.code === 0 ? { ok: true } : failure(result, `git reset ${flag} ${params.sha}`);
   }
 
@@ -1462,8 +1501,13 @@ export class GitService {
     if (params.action !== 'pop' && params.action !== 'apply' && params.action !== 'drop') {
       return { ok: false, message: 'Unsupported stash action.' };
     }
-    const index =
-      params.index !== undefined && Number.isInteger(params.index) && params.index >= 0 ? params.index : 0;
+    // Another window or worktree may have added a stash, which moves the numbers.
+    const listed = await this.run(['stash', 'list', '--format=%H']);
+    const index = listed.stdout
+      .trim()
+      .split('\n')
+      .indexOf(assertSha(params.sha ?? ''));
+    if (index === -1) return { ok: false, message: 'This stash no longer exists.' };
     const result = await this.run(['stash', params.action, `stash@{${index}}`]);
     return result.code === 0 ? { ok: true } : failure(result, `git stash ${params.action}`);
   }
@@ -1515,11 +1559,14 @@ export class GitService {
     if (params.entries.length === 0) return { ok: true };
     const errors: string[] = [];
     const notes: string[] = [];
-    for (const entry of params.entries) {
+    const left = await this.discardTogether(
+      params.entries.map((entry) => ({ ...entry, scope: entry.scope ?? params.scope ?? scope })),
+    );
+    for (const entry of left) {
       const result = await this.discard({
         path: entry.path,
         origPath: entry.origPath,
-        scope: entry.scope ?? params.scope ?? scope,
+        scope: entry.scope,
       });
       if (!result.ok) errors.push(result.stderr || result.message || entry.path);
       else if (result.message) notes.push(result.message);
@@ -1530,6 +1577,24 @@ export class GitService {
       message: `${errors.length} of ${params.entries.length} files could not be discarded.`,
       stderr: [...errors, ...notes].join('\n'),
     };
+  }
+
+  /** Restores plain files with few commands, and returns the entries that need a closer look. */
+  private async discardTogether(entries: GitDiscardParams[]): Promise<GitDiscardParams[]> {
+    const head = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD']);
+    if (head.code !== 0 || entries.length < 2) return entries;
+    const tracked = await this.trackedFiles(entries.map((entry) => entry.path));
+    const left = entries.filter(({ path: name, origPath }) => origPath || !tracked.has(name));
+    for (const scope of ['worktree', 'all'] as const) {
+      const files = entries.filter((entry) => !left.includes(entry) && entry.scope === scope);
+      const args =
+        scope === 'worktree'
+          ? ['restore', '--worktree']
+          : ['restore', '--source=HEAD', '--staged', '--worktree'];
+      // One file that Git refuses stops its whole group, so that group is tried file by file.
+      if (files.length > 0 && !(await this.runOnPaths(args, files)).ok) left.push(...files);
+    }
+    return left;
   }
 
   async resolveConflict(params: GitResolveConflictParams): Promise<GitActionResult> {
@@ -1561,7 +1626,7 @@ export class GitService {
     }
     const hunkIds = selection.hunks.map((hunk) => hunk.hunkId);
     if (!hasHunks(diff, hunkIds)) return { ok: false, message: STALE_SELECTION };
-    const patch = buildLinePatch(diff, selection.hunks, 'unstage');
+    const patch = buildLinePatch(withoutMode(diff), selection.hunks, 'unstage');
     if (!patch.trim()) return { ok: false, message: 'The selected lines produced an empty patch.' };
     const args = ['apply', '--reverse', '--recount', '--whitespace=nowarn', '-'];
     const result = await this.run(args, { input: Buffer.from(patch, 'latin1') });
@@ -1807,7 +1872,7 @@ export async function findOnPath(name: string, searchPath: string): Promise<stri
 
 async function execGit(cwd: string, args: string[], options: GitRunOptions = {}): Promise<GitCommandResult> {
   const command = await gitCommand();
-  if (!command) return { stdout: '', stderr: 'Git was not found on the PATH.', code: -1 };
+  if (!command) return { stdout: '', stderr: NO_GIT, code: -1 };
   return new Promise((resolve) => {
     const child = execFile(
       command,
@@ -2256,6 +2321,11 @@ export function batchPaths(paths: string[], limit = MAX_PATH_BYTES): string[][] 
     size += length;
   }
   return batches;
+}
+
+/** A part of a file takes only its lines along, not a changed executable bit. */
+function withoutMode(diff: FileDiff): FileDiff {
+  return { ...diff, patchPrefix: diff.patchPrefix.replace(/^(?:old|new) mode \d+\n/gm, '') };
 }
 
 function hasHunks(diff: FileDiff, ids: string[]): boolean {

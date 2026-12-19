@@ -377,7 +377,8 @@ export interface GitResetParams {
 export interface GitStashParams {
   action: 'push' | 'pop' | 'apply' | 'drop' | 'list';
   message?: string;
-  index?: number;
+  /** The stash to pop, apply or drop. */
+  sha?: string;
   includeUntracked?: boolean;
 }
 

@@ -255,18 +255,18 @@ export function RefsPane() {
       {
         label: 'Apply',
         icon: 'arrow-down',
-        onSelect: () => void useGit.getState().stashAction('apply', entry.index),
+        onSelect: () => void useGit.getState().stashAction('apply', entry),
       },
       {
         label: 'Pop',
         icon: 'arrow-up',
-        onSelect: () => void useGit.getState().stashAction('pop', entry.index),
+        onSelect: () => void useGit.getState().stashAction('pop', entry),
       },
       {
         label: 'Drop',
         icon: 'trash',
         danger: true,
-        onSelect: () => void useGit.getState().stashAction('drop', entry.index),
+        onSelect: () => void useGit.getState().stashAction('drop', entry),
       },
     ]);
   };
@@ -613,7 +613,7 @@ export function RefsPane() {
                   className="git-ref-row"
                   onContextMenu={(event) => openStashMenu(event, entry)}
                   title={`${entry.message} — ${displayTime(entry.time)}`}
-                  onDoubleClick={() => void useGit.getState().stashAction('apply', entry.index)}
+                  onDoubleClick={() => void useGit.getState().stashAction('apply', entry)}
                 >
                   <span className="ref-spacer" />
                   <Icon name="stash" size={12} style={{ color: 'var(--lat-orange)' }} />
