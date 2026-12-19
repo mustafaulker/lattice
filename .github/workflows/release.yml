@@ -26,6 +26,7 @@ jobs:
     # The release commit itself has nothing to release.
     if: ${{ !startsWith(github.event.head_commit.message, 'chore(release)') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     outputs:
@@ -149,6 +150,7 @@ jobs:
     needs: release
     if: needs.release.outputs.skip != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       actions: write
     steps:
