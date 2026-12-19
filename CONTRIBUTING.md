@@ -2,7 +2,7 @@
 
 ## Setup
 
-Requires Node.js 22.12 or newer.
+Requires Node.js 22.15 or newer.
 
 ```bash
 npm ci                    # also enables the commit hook

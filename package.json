@@ -16,7 +16,7 @@
     "extensions/*"
   ],
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.15.0"
   },
   "scripts": {
     "build": "npm run build --workspaces --if-present",

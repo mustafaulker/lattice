@@ -116,7 +116,7 @@ export function toCell(text: string | null, column: ColumnType, current: Cell = 
 export function exactColumns(names: string[]): string {
   return names
     .map((name, index) => {
-      const column = quoteIdent(name, 'sqlite');
+      const column = quoteIdent(name);
       return (
         `case typeof(${column}) when 'text' then cast(${column} as blob) end as lattice_t${index}, ` +
         `case typeof(${column}) when 'text' then null else ${column} end as lattice_v${index}`

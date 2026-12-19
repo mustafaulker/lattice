@@ -68,8 +68,6 @@ const NO_IDENTITY = 'The row identity is missing or damaged. Reload the table an
 /** Longest matched value a search sends to the window. */
 const MAX_MATCH = 10_000;
 
-const ident = (name: string) => quoteIdent(name, 'sqlite');
-
 export function readCatalog(db: Database, file: string): DbCatalog {
   const schemas = new Map<string, DbSchema>();
   for (const { name } of db.all(
@@ -114,7 +112,7 @@ export function version(db: Database): string {
 function rowEstimates(db: Database, schema: string): Map<string, number> {
   try {
     const rows = db.all(
-      `select tbl, max(cast(stat as integer)) as count from ${ident(schema)}.sqlite_stat1 group by tbl`,
+      `select tbl, max(cast(stat as integer)) as count from ${quoteIdent(schema)}.sqlite_stat1 group by tbl`,
     ) as { tbl: string; count: bigint }[];
     return new Map(rows.map((row) => [row.tbl, Number(row.count)]));
   } catch {
@@ -203,7 +201,7 @@ function readTable(db: Database, schema: string, name: string): Table {
       : undefined;
   return {
     name,
-    source: qualifiedName(schema, name, 'sqlite'),
+    source: qualifiedName(schema, name),
     kind: info.type,
     columns: all.filter((column) => !column.hidden),
     key,
@@ -266,7 +264,7 @@ function locate(table: Table, rowId: string | undefined): Locator {
   } catch {
     throw new Error(NO_IDENTITY);
   }
-  const names = table.rowid ? [table.rowid] : table.key.map(ident);
+  const names = table.rowid ? [table.rowid] : table.key.map(quoteIdent);
   if (!Array.isArray(parts) || parts.length < names.length) throw new Error(NO_IDENTITY);
   const cells = names.map((_, index) => untagged(String((parts as unknown[])[index])));
   return {
@@ -307,7 +305,7 @@ export function readTableData(db: Database, params: TableDataParams, readOnly: b
   for (const filter of params.filters ?? []) {
     const column = find(filter.column);
     if (!column) continue;
-    const name = ident(filter.column);
+    const name = quoteIdent(filter.column);
     const values = valuesShownAs(filter.value ?? '', column);
     if (filter.op === 'isnull') filters.push(`${name} is null`);
     else if (filter.op === 'notnull') filters.push(`${name} is not null`);
@@ -325,8 +323,8 @@ export function readTableData(db: Database, params: TableDataParams, readOnly: b
   // The key breaks ties; without an order, rows could repeat or go missing between pages.
   const sorted = (params.orderBy ?? []).filter((item) => find(item.column));
   const order = [
-    ...sorted.map((item) => `${ident(item.column)} ${item.direction === 'desc' ? 'desc' : 'asc'}`),
-    ...(table.rowid ? [table.rowid] : table.key.map(ident)),
+    ...sorted.map((item) => `${quoteIdent(item.column)} ${item.direction === 'desc' ? 'desc' : 'asc'}`),
+    ...(table.rowid ? [table.rowid] : table.key.map(quoteIdent)),
   ];
   const rest = [
     filters.length ? `where ${filters.join(' and ')}` : '',
@@ -464,14 +462,14 @@ function buildEdit(
   if (edit.kind === 'insert') {
     const sql = `insert or abort into ${table.source}`;
     if (columns.length === 0) return { sql: `${sql} default values`, params: [], columns };
-    const names = columns.map(ident).join(', ');
+    const names = columns.map(quoteIdent).join(', ');
     const marks = columns.map(() => '?').join(', ');
     return { sql: `${sql} (${names}) values (${marks})`, params: values, columns };
   }
   const { where, params } = locate(table, edit.rowId);
   if (edit.kind === 'delete') return { sql: `delete from ${table.source} where ${where}`, params, columns };
   if (columns.length === 0) return undefined;
-  const set = columns.map((name) => `${ident(name)} = ?`).join(', ');
+  const set = columns.map((name) => `${quoteIdent(name)} = ?`).join(', ');
   return {
     sql: `update or abort ${table.source} set ${set} where ${where}`,
     params: [...values, ...params],
@@ -488,7 +486,7 @@ function columnOf(table: Table, name: string): Column {
 /** The statements the database keeps, with those of its indexes and triggers. */
 export function readDdl(db: Database, schema: string, table: string): DdlResult {
   const rows = db.all(
-    `select sql from ${ident(schema)}.sqlite_schema where tbl_name = ? collate nocase and sql is not null
+    `select sql from ${quoteIdent(schema)}.sqlite_schema where tbl_name = ? collate nocase and sql is not null
       order by type not in ('table', 'view'), type, name`,
     table,
   ) as { sql: string }[];
@@ -498,8 +496,8 @@ export function readDdl(db: Database, schema: string, table: string): DdlResult 
 
 export function readValues(db: Database, params: ValueLookupParams): string[] {
   const limit = Math.max(1, Math.min(params.limit ?? 200, 1000));
-  const column = ident(params.column);
-  const source = qualifiedName(params.schema, params.table, 'sqlite');
+  const column = quoteIdent(params.column);
+  const source = qualifiedName(params.schema, params.table);
   return db
     .exact(
       ['value'],
@@ -531,7 +529,7 @@ export function searchTable(
 ): DbSearchHit[] {
   const { schema, columns, needle, limit } = params;
   const table = readTable(db, schema, params.table);
-  const where = columns.map((name) => `${ident(name)} like ? escape '\\'`).join(' or ');
+  const where = columns.map((name) => `${quoteIdent(name)} like ? escape '\\'`).join(' or ');
   const pattern = `%${needle.replace(/[\\%_]/g, (match) => `\\${match}`)}%`;
   const patterns = columns.map(() => pattern);
   return readRows(db, table, `where ${where} limit ${limit}`, patterns).flatMap(({ cells }) => {

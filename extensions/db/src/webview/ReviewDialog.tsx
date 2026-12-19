@@ -71,11 +71,14 @@ function Review({ tab }: { tab: TableTab }) {
 function Changes({ tab }: { tab: TableTab }) {
   const { data, deletes } = tab;
   if (!data) return null;
-  const keyOf = (rowId: string) =>
-    data.pkColumns
-      .map((column, index) => `${column} ${(JSON.parse(rowId) as (string | null)[])[index] ?? ''}`)
-      .join(', ');
   const rowOf = (rowId: string) => data.rows[data.rowIds.indexOf(rowId)] ?? [];
+  const names = data.columns.map((column) => column.name);
+  // A table without a key is named by its first column.
+  const key = data.pkColumns.length > 0 ? data.pkColumns : names.slice(0, 1);
+  const keyOf = (rowId: string) => {
+    const row = rowOf(rowId);
+    return key.map((column) => `${column} ${row[names.indexOf(column)] ?? 'NULL'}`).join(', ');
+  };
   const updates = Object.entries(tab.edits).filter(([rowId]) => !deletes.includes(rowId));
 
   return (
