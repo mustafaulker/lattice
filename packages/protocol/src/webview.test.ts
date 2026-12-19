@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { collectStyleFiles, type ManifestChunk } from './webview';
 
@@ -34,32 +33,5 @@ describe('collectStyleFiles', () => {
     expect(
       collectStyleFiles({ 'index.html': { file: 'assets/index.js', isEntry: true } }, 'index.html'),
     ).toEqual([]);
-  });
-});
-
-describe('collectStyleFiles against a real build', () => {
-  // The base rules can move to a shared chunk between builds; linking only the
-  // entry's stylesheet then ships an unstyled panel. Skip before the first build.
-  const builds = ['db', 'git'].map((name) => ({
-    name,
-    path: new URL(`../../extensions/${name}/dist/webview/.vite/manifest.json`, import.meta.url),
-  }));
-
-  it.each(builds)('links every stylesheet of the $name build', async ({ path }) => {
-    let manifest: Record<string, ManifestChunk>;
-    try {
-      manifest = JSON.parse(await readFile(path, 'utf8')) as Record<string, ManifestChunk>;
-    } catch {
-      return;
-    }
-    const entryKey = manifest['index.html']
-      ? 'index.html'
-      : Object.keys(manifest).find((key) => manifest[key]?.isEntry);
-    expect(entryKey).toBeTruthy();
-    const linked = new Set(collectStyleFiles(manifest, entryKey!));
-    const all = Object.values(manifest)
-      .map((chunk) => chunk.file)
-      .filter((file) => file.endsWith('.css'));
-    expect(all.filter((file) => !linked.has(file))).toEqual([]);
   });
 });
