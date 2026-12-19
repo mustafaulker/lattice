@@ -35,7 +35,7 @@ import type {
   TransactionResult,
   ValueLookupParams,
 } from '@lattice/protocol';
-import { DB_KINDS, redactPasswords } from '@lattice/protocol';
+import { connectionTarget, DB_KINDS, redactPasswords } from '@lattice/protocol';
 import { ConnectionStore } from './connectionStore';
 import type { RedisService } from './redisService';
 import type { ConsoleService, DbService, SqlService } from './services';
@@ -129,6 +129,10 @@ export class DbManager {
   connectionState(id: string): ConnectionState {
     const service = this.services.get(id);
     return service ? this.state(service) : { id, connected: false };
+  }
+
+  target(id: string): string {
+    return connectionTarget(this.activeService(id).profile);
   }
 
   private activeService(id: string): DbService {

@@ -1,5 +1,5 @@
 import type { DbSession, SavedTab } from '@lattice/protocol';
-import { DB_METHODS } from '@lattice/protocol';
+import { connectionTarget, DB_METHODS } from '@lattice/protocol';
 import { bridge } from '@lattice/ui/core';
 import type { DbUiState } from './state';
 import type { DbTab } from './types';
@@ -40,9 +40,15 @@ export function toSavedTab(tab: DbTab): SavedTab | null {
   }
 }
 
-export function toSession(state: Pick<DbUiState, 'tabs' | 'activeTabId' | 'closed'>): DbSession {
+export function toSession(
+  state: Pick<DbUiState, 'tabs' | 'activeTabId' | 'closed' | 'connections'>,
+): DbSession {
+  const targets = new Map(state.connections.map(({ profile }) => [profile.id, connectionTarget(profile)]));
   return {
-    tabs: state.tabs.map(toSavedTab).filter((tab) => tab !== null),
+    tabs: state.tabs.flatMap((tab) => {
+      const saved = toSavedTab(tab);
+      return saved ? [{ ...saved, target: targets.get(tab.connectionId) }] : [];
+    }),
     activeTabId: state.activeTabId,
     closed: state.closed,
   };

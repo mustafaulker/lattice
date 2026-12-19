@@ -205,6 +205,7 @@ export class DbPanel {
           state,
           catalog: family === 'sql' ? await this.manager.catalog(id) : undefined,
           redisDatabases: family === 'keys' ? await this.manager.redisDatabases(id) : undefined,
+          target: this.manager.target(id),
         } satisfies ConnectResult;
       }
       case DB_METHODS.disconnect:

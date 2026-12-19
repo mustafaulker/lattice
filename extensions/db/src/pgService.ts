@@ -86,6 +86,7 @@ const READERS = new Set(
     ' ',
   ),
 );
+const COMMITS = /^(?:commit|end|prepare\s+transaction)\b/i;
 /** Functions of PostgreSQL itself that leave something behind. */
 const SYSTEM_WRITERS = [
   'nextval',
@@ -386,6 +387,7 @@ export class PgService implements SqlService {
     let kept = false;
     let failed = false;
     let held = session.holds;
+    let mayCommit = false;
     try {
       await this.closeSessionResults(session);
       client = await this.sessionClient(session);
@@ -402,10 +404,11 @@ export class PgService implements SqlService {
         if (session.closed || session.cancelled) throw new Error(MESSAGES.cancelled);
         const last = results.length === statements.length - 1;
         held = this.inTransaction(client) ? 'transaction' : session.holds;
-        const result =
-          returnsRows(text) && !(await this.callsWriter(client, text))
-            ? await this.readPage(session, client, text, maxRows, last)
-            : await this.runStatement(session, client, text, maxRows, last);
+        const isRead = returnsRows(text) && !(await this.callsWriter(client, text));
+        mayCommit = !isRead && (held !== 'transaction' || COMMITS.test(stripLeadingComments(text)));
+        const result = isRead
+          ? await this.readPage(session, client, text, maxRows, last)
+          : await this.runStatement(session, client, text, maxRows, last);
         results.push({ ...result, notices: notices.splice(0) });
         kept = !!result.resultId;
         if (SESSION_STATE.test(stripLeadingComments(text))) session.holds ??= 'settings';
@@ -421,8 +424,12 @@ export class PgService implements SqlService {
       // The error arrives before the connection reports its end.
       if (client && isConnectionLost(error)) this.deadClients.add(client);
       let cause = error;
-      if (client && this.deadClients.has(client) && held) {
-        const lost = held === 'transaction' ? MESSAGES.endedTransaction : MESSAGES.endedSettings;
+      if (client && this.deadClients.has(client) && (held || mayCommit)) {
+        const lost = mayCommit
+          ? MESSAGES.unknownOutcome
+          : held === 'transaction'
+            ? MESSAGES.endedTransaction
+            : MESSAGES.endedSettings;
         cause = new Error(`${error instanceof Error ? error.message : String(error)}. ${lost}`);
       }
       if (statements.length === 1) throw cause;
@@ -579,8 +586,10 @@ export class PgService implements SqlService {
       await this.closeSessionResults(session);
       return await client.query(command);
     } catch (error) {
-      if (isConnectionLost(error)) this.deadClients.add(client);
-      throw error;
+      if (!isConnectionLost(error)) throw error;
+      this.deadClients.add(client);
+      if (command === 'ROLLBACK') throw error;
+      throw new Error(`The connection was lost. ${MESSAGES.unknownOutcome}`);
     } finally {
       this.noteState(session, client);
       session.busy = false;
@@ -961,6 +970,7 @@ export class PgService implements SqlService {
     let inserted = 0;
     let deleted = 0;
     const started = Date.now();
+    let committing = false;
     try {
       await client.query('BEGIN');
       for (const statement of statements) {
@@ -979,9 +989,13 @@ export class PgService implements SqlService {
         else if (/^insert/i.test(statement.sql)) inserted += result.rowCount ?? 0;
         else deleted += result.rowCount ?? 0;
       }
+      committing = true;
       await client.query('COMMIT');
       return { updated, inserted, deleted, durationMs: Date.now() - started };
     } catch (error) {
+      if (committing && isConnectionLost(error)) {
+        throw new Error(`The connection was lost. ${MESSAGES.unknownOutcome}`);
+      }
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;
     } finally {
@@ -1121,8 +1135,13 @@ export class PgService implements SqlService {
    */
   private async callsWriter(client: Client, text: string): Promise<boolean> {
     if (this.profile.readOnly) return false;
-    const names = [...text.matchAll(/(?:"((?:[^"]|"")+)"|([a-z_][\w$]*))\s*\(/gi)].map(([, quoted, plain]) =>
-      quoted ? quoted.replaceAll('""', '"') : plain!.toLowerCase(),
+    // A comment may stand before the parenthesis, and a string may look like a comment.
+    const sources = [text, text.replace(/\/\*[\s\S]*?\*\/|--.*/g, ' ')];
+    const names = sources.flatMap((source) =>
+      [...source.matchAll(/(?:"((?:[^"]|"")+)"|([\p{L}_][\p{L}\p{N}_$]*))\s*\(/gu)].map(([, quoted, plain]) =>
+        // PostgreSQL folds only these letters.
+        quoted ? quoted.replaceAll('""', '"') : plain!.replace(/[A-Z]+/g, (part) => part.toLowerCase()),
+      ),
     );
     const unknown = [...new Set(names)].filter((name) => !READERS.has(name));
     if (unknown.length === 0) return false;

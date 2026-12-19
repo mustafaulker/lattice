@@ -47,7 +47,7 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
   const selections = new Latest();
   const attempts = new Latest();
 
-  const open = async (id: string, reconnect: boolean): Promise<boolean> => {
+  const open = async (id: string, reconnect: boolean, isRetry = false): Promise<boolean> => {
     const profile = profileOf(get, id);
     if (!profile) {
       get().toast('error', 'This connection no longer exists.');
@@ -58,7 +58,12 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
     try {
       const result = await bridge.request<ConnectResult>(DB_METHODS.connect, { id, reconnect });
       if (!isLatest()) return false;
-      const { state: live, catalog, redisDatabases } = result;
+      const { state: live, catalog, redisDatabases, target } = result;
+      if (target !== connectionTarget(profile) && !isRetry) {
+        // Another window has changed the connection since.
+        await get().refreshConnections();
+        return open(id, true, true);
+      }
       set((state) => ({
         states: { ...state.states, [id]: live },
         catalogs: catalog ? { ...state.catalogs, [id]: catalog } : state.catalogs,

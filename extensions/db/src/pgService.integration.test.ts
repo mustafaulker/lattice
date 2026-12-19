@@ -249,12 +249,19 @@ describe.skipIf(!enabled)('PgService against a real PostgreSQL container', () =>
       drop table if exists public.done; create table public.done (n int);
       create or replace function public.mark(n int) returns int language sql volatile
         as 'insert into public.done values (n) returning n'`);
-    const sql = 'select mark(n) from generate_series(1, 30) n';
-    const params = { connectionId: profile!.id, sessionId: 'writer', sql, mode: 'auto' as const };
-    const { results } = await service!.execute({ ...params, maxRows: 10 });
-    expect(results[0]).toMatchObject({ rowCount: 30, truncated: true });
-    const done = await service!.pool.query('select count(*)::int as n from public.done');
-    expect(done.rows[0].n).toBe(30);
+    await service!.pool.query(
+      'create or replace function public."işaretle"(n int) returns int language sql as $$select mark(n)$$',
+    );
+    for (const name of ['mark', 'mark /* all */ ', 'işaretle']) {
+      const sql = `select ${name}(n) from generate_series(1, 30) n`;
+      const params = { connectionId: profile!.id, sessionId: 'writer', sql, mode: 'auto' as const };
+      const { results } = await service!.execute({ ...params, maxRows: 10 });
+      expect(results[0]).toMatchObject({ rowCount: 30, truncated: true });
+      const done = await service!.pool.query(
+        'with all_rows as (delete from public.done returning 1) select count(*)::int as n from all_rows',
+      );
+      expect(done.rows[0].n).toBe(30);
+    }
     await service!.closeSession('writer');
   });
 

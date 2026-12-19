@@ -108,7 +108,7 @@ export const consoleSlice: Slice<Keys> = (set, get) => {
 
     async commitConsole(id) {
       const result = await endTransaction(id, DB_METHODS.commit);
-      if (result.error !== undefined) get().toast('error', 'Nothing was committed.', result.error);
+      if (result.error !== undefined) get().toast('error', 'The commit did not complete.', result.error);
       else get().toast('success', 'Transaction committed.');
     },
 

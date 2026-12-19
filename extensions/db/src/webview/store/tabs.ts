@@ -61,21 +61,25 @@ export const tabSlice: Slice<Keys> = (set, get) => ({
     return true;
   },
 
-  reopenTab() {
-    const [last, ...closed] = get().closed;
+  async reopenTab() {
+    const [last] = get().closed;
     if (!last || last.kind !== 'console') return;
-    set({ closed });
     const usable = get().connections.filter(({ profile }) => DB_KINDS[profile.kind].dialect);
     const find = (id: string | null) => usable.find(({ profile }) => profile.id === id);
-    const connectionId = (find(last.connectionId) ?? find(get().activeId) ?? usable[0])?.profile.id;
-    if (!connectionId) {
-      set({ closed: [last, ...closed] });
+    const own = find(last.connectionId);
+    const connection = own ?? find(get().activeId) ?? usable[0];
+    if (!connection) {
       get().toast('warning', 'Add a connection first.');
       return;
     }
-    const tab = fromSavedTab({ ...last, connectionId });
+    const { id, name } = connection.profile;
+    const isWanted =
+      own ||
+      (await get().confirm(`Open “${last.title}” on “${name}”?`, 'Its own connection was deleted.', 'Open'));
+    if (!isWanted || !get().closed.includes(last)) return;
+    const tab = fromSavedTab({ ...last, connectionId: id });
     if (!tab) return;
-    set((state) => ({ tabs: [...state.tabs, tab] }));
+    set((state) => ({ closed: state.closed.filter((item) => item !== last), tabs: [...state.tabs, tab] }));
     get().activateTab(tab.id);
   },
 });
@@ -127,7 +131,8 @@ export function unsavedWork(tab: DbTab): { detail: string; action: string } | nu
 }
 
 /** A live tab from a stored one; its data loads when it is shown. */
-export function fromSavedTab(saved: SavedTab): DbTab | null {
+export function fromSavedTab(stored: SavedTab): DbTab | null {
+  const saved = { ...stored, target: undefined };
   switch (saved.kind) {
     case 'console':
       return {

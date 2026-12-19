@@ -97,7 +97,7 @@ export interface DbUiState {
   activateTab(id: string): void;
   /** Closes a tab, after asking when that loses work; resolves to false when the user keeps it. */
   closeTab(id: string): Promise<boolean>;
-  reopenTab(): void;
+  reopenTab(): Promise<void>;
 
   openConsole(sql?: string, connectionId?: string): void;
   setSql(id: string, sql: string): void;

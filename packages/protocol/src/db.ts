@@ -167,6 +167,8 @@ export interface ConnectResult {
   state: ConnectionState;
   catalog?: DbCatalog;
   redisDatabases?: RedisDatabaseInfo[];
+  /** Where the open connection leads to, see `connectionTarget`. */
+  target: string;
 }
 
 /** A pending change of one table cell, with the value it replaces. */
@@ -177,14 +179,17 @@ export interface CellEdit {
 
 export type TableFilter = { column: string; op: 'eq'; value: string };
 
-/** A tab as it is stored, so that unsaved work survives a closed or reloaded window. */
 /** Text that is being edited, and what it was when the edit began. */
 export interface TextDraft {
   text: string;
   original: string;
 }
 
-export type SavedTab = { id: string; title: string; connectionId: string } & (
+/**
+ * A tab as it is stored, so that unsaved work survives a closed or reloaded window. `target` is where
+ * its connection led to, because another window may change that.
+ */
+export type SavedTab = { id: string; title: string; connectionId: string; target?: string } & (
   | { kind: 'console'; sql: string; mode: 'auto' | 'manual' }
   | {
       kind: 'table';

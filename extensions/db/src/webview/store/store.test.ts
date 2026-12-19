@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DbInitPayload, SavedTab, TableDataResult } from '@lattice/protocol';
+import { connectionTarget } from '@lattice/protocol';
 
 type Handler = (params: never) => unknown;
 
@@ -59,13 +60,12 @@ function rows(...names: string[]): TableDataResult {
   } as unknown as TableDataResult;
 }
 
-async function start(tabs: SavedTab[] = []) {
+async function start(
+  tabs: SavedTab[] = [],
+  connections = [connection('pg', 'postgres'), connection('other', 'postgres'), connection('redis', 'redis')],
+) {
   const payload = {
-    connections: [
-      connection('pg', 'postgres'),
-      connection('other', 'postgres'),
-      connection('redis', 'redis'),
-    ],
+    connections,
     groups: [],
     saved: [],
     config: initial.config,
@@ -88,7 +88,10 @@ beforeEach(() => {
   useDb.setState(initial, true);
   host.calls.length = 0;
   host.handlers.clear();
-  answer('connect', ({ id }: { id: string }) => ({ state: { id, connected: true } }));
+  answer('connect', ({ id }: { id: string }) => ({
+    state: { id, connected: true },
+    target: connectionTarget(store().connections.find(({ profile }) => profile.id === id)!.profile),
+  }));
   answer('tableData', () => rows('ada', 'grace'));
   answer('closeSession', () => ({ ok: true }));
   answer('redisScan', () => ({ cursor: '0', done: true, keys: [{ key: 'note', type: 'string', ttl: -1 }] }));
@@ -158,6 +161,29 @@ describe('pending row changes', () => {
     expect(table(id)).toMatchObject({ data: null, deletes: {} });
   });
 
+  it('never reach a database that another window gave the connection', async () => {
+    await start();
+    const id = await openUsers();
+    store().setCell(id, 'row:["1"]', 'name', 'Ada L.');
+    const { tabs } = toSession(store());
+    const { profile } = connection('pg', 'postgres');
+    const moved = { profile: { ...profile, database: 'production' }, hasPassword: false };
+
+    // While this window is open, and while it was closed.
+    useDb.setState({ states: {} });
+    answer('connect', () => ({
+      state: { id: 'pg', connected: true },
+      target: connectionTarget(moved.profile as never),
+    }));
+    answer('listConnections', () => [moved]);
+    await store().connect('pg');
+    expect(table(id).edits).toEqual({});
+
+    useDb.setState(initial, true);
+    await start(tabs, [moved]);
+    expect(table(id).edits).toEqual({});
+  });
+
   it('survive a closed window', async () => {
     await start();
     const id = await openUsers();
@@ -225,6 +251,15 @@ describe('consoles', () => {
     slow.resolve({ state: { id: 'other', connected: true } });
     await selecting;
     expect(store()).toMatchObject({ activeTabId: id, activeId: 'pg' });
+  });
+
+  it('never open on another connection without asking', async () => {
+    await start();
+    const closed = { kind: 'console', id: 'old', title: 'Old', connectionId: 'gone', sql: 'x', mode: 'auto' };
+    useDb.setState({ closed: [closed as SavedTab] });
+    answer('confirm', () => false);
+    await store().reopenTab();
+    expect([store().tabs, store().closed]).toEqual([[], [closed]]);
   });
 
   it('ask before a transaction is lost', async () => {

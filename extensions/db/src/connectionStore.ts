@@ -12,6 +12,7 @@ import {
   type SaveConnectionParams,
   type SaveGroupParams,
   type SavedQuery,
+  type SavedTab,
   type SaveQueryParams,
 } from '@lattice/protocol';
 
@@ -25,8 +26,7 @@ const SESSION_KEY = 'lattice.db.session';
 const SCOPES: ConnectionScope[] = ['workspace', 'global'];
 
 interface StoredSession extends DbSession {
-  /** The window that wrote it. */
-  writer?: string;
+  savedAt?: number;
 }
 
 export class ConnectionStore {
@@ -286,38 +286,59 @@ export class ConnectionStore {
     await this.context.globalState.update('lattice.db.history', entries);
   }
 
-  /** The open tabs with their unsaved work, per folder. A window without one forgets its own state. */
-  private get sessionMemento(): vscode.Memento {
-    return this.workspaceAvailable ? this.context.workspaceState : this.context.globalState;
-  }
+  /** Windows without a folder cannot be told apart later, so each one keeps an entry of its own. */
+  private readonly windowKey = `${SESSION_KEY}.${crypto.randomUUID()}`;
+  /** Entries of other windows that are part of the session here, and when they were written. */
+  private readonly merged = new Map<string, number | undefined>();
 
+  /** The open tabs with their unsaved work, per folder. */
   session(): DbSession | undefined {
-    const stored = this.sessionMemento.get<StoredSession>(SESSION_KEY);
-    this.sessionWriter = stored?.writer;
-    return stored;
+    if (this.workspaceAvailable) return this.context.workspaceState.get<DbSession>(SESSION_KEY);
+    const { globalState } = this.context;
+    const own = globalState.get<StoredSession>(this.windowKey);
+    if (own) return own;
+    const entries = globalState
+      .keys()
+      .filter((key) => key === SESSION_KEY || key.startsWith(`${SESSION_KEY}.`))
+      .flatMap((key) => {
+        const stored = globalState.get<StoredSession>(key);
+        return stored ? [{ key, stored }] : [];
+      })
+      .sort((a, b) => (b.stored.savedAt ?? 0) - (a.stored.savedAt ?? 0));
+    const [latest, ...others] = entries.map(({ stored }) => stored);
+    if (!latest) return undefined;
+    for (const { key, stored } of entries) this.merged.set(key, stored.savedAt);
+    // Two windows may have gone on from the same tab, so the content decides and not only the id.
+    const known = new Set<string>();
+    const addNew = (tab: SavedTab): SavedTab[] => {
+      const content = JSON.stringify({ ...tab, id: '', title: '', target: '' });
+      if (known.has(content)) return [];
+      known.add(content);
+      const isTaken = known.has(tab.id);
+      known.add(tab.id);
+      return [isTaken ? { ...tab, id: crypto.randomUUID() } : tab];
+    };
+    for (const tab of [...latest.tabs, ...latest.closed]) addNew(tab);
+    const tabs = others.flatMap((other) => other.tabs).flatMap(addNew);
+    const closed = others.flatMap((other) => other.closed).flatMap(addNew);
+    const consoles = [...tabs, ...closed].filter((tab) => tab.kind === 'console' && tab.sql.trim());
+    return {
+      ...latest,
+      tabs: [...latest.tabs, ...tabs.filter(hasChanges)],
+      closed: [...latest.closed, ...consoles],
+    };
   }
 
-  /**
-   * Windows without a folder share one entry. The queries that another one stored there stay
-   * reachable as closed consoles.
-   */
   async setSession(session: DbSession): Promise<void> {
-    const stored = this.workspaceAvailable ? undefined : this.sessionMemento.get<StoredSession>(SESSION_KEY);
-    let { closed } = session;
-    if (stored && stored.writer !== this.windowId && stored.writer !== this.sessionWriter) {
-      const known = new Set([...session.tabs, ...closed].map(({ id }) => id));
-      const others = [...stored.tabs, ...stored.closed].filter(
-        (tab) => tab.kind === 'console' && tab.sql.trim() && !known.has(tab.id),
-      );
-      closed = [...closed, ...others].slice(0, 40);
+    if (this.workspaceAvailable) return void (await this.context.workspaceState.update(SESSION_KEY, session));
+    const { globalState } = this.context;
+    await globalState.update(this.windowKey, { ...session, savedAt: Date.now() } satisfies StoredSession);
+    for (const [key, savedAt] of this.merged) {
+      this.merged.delete(key);
+      // Its window is still open when it was written since.
+      if (globalState.get<StoredSession>(key)?.savedAt === savedAt) await globalState.update(key, undefined);
     }
-    const next: StoredSession = { ...session, closed, writer: this.windowId };
-    await this.sessionMemento.update(SESSION_KEY, next);
   }
-
-  private readonly windowId = crypto.randomUUID();
-  /** The window whose session was restored here. */
-  private sessionWriter?: string;
 
   savedQueries(): SavedQuery[] {
     return this.context.globalState.get<SavedQuery[]>(SAVED_KEY) ?? [];
@@ -348,6 +369,14 @@ export class ConnectionStore {
     await this.context.globalState.update(SAVED_KEY, next);
     return next;
   }
+}
+
+function hasChanges(tab: SavedTab): boolean {
+  if (tab.kind === 'redis') return !!tab.draft || Object.keys(tab.fields).length > 0;
+  if (tab.kind !== 'table') return false;
+  return (
+    tab.inserts.length > 0 || [tab.edits, tab.deletes].some((changes) => Object.keys(changes).length > 0)
+  );
 }
 
 /** True when `candidate` sits anywhere below `ancestor`. */

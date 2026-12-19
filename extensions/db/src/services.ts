@@ -115,6 +115,7 @@ export const MESSAGES = {
   lostSettings:
     'The connection was lost, and with it the session settings and temporary tables. Nothing was run; run it again to continue.',
   endedTransaction: 'The open transaction was rolled back.',
+  unknownOutcome: 'It may have been saved all the same. Check the data before you run it again.',
   endedSettings: 'The settings and temporary tables of this console are gone.',
   busy: 'A query is already running in this console.',
   stillRunning: 'A query is still running in this console.',

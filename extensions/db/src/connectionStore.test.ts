@@ -3,13 +3,14 @@ import type * as vscode from 'vscode';
 import type { ConnectionProfile } from '@lattice/protocol';
 import { ConnectionStore } from './connectionStore';
 
-function makeStore(workspace = true) {
-  const state = new Map<string, unknown>();
+function makeStore(workspace = true, state = new Map<string, unknown>()) {
   const workspaceState = new Map<string, unknown>();
   const memento = (store: Map<string, unknown>) => ({
+    keys: () => [...store.keys()],
     get: (key: string) => store.get(key),
     update: async (key: string, value: unknown) => {
-      store.set(key, value);
+      if (value === undefined) store.delete(key);
+      else store.set(key, value);
     },
   });
   const context = {
@@ -41,6 +42,29 @@ function profile(overrides: Partial<ConnectionProfile> = {}): ConnectionProfile 
     ...overrides,
   };
 }
+
+describe('ConnectionStore sessions', () => {
+  it('keep the queries of every window without a folder', async () => {
+    const tab = (id: string, sql: string) =>
+      ({ kind: 'console', id, title: id, connectionId: 'pg', sql, mode: 'auto' }) as const;
+    const first = makeStore(false);
+    await first.store.setSession({ tabs: [tab('a', 'one')], activeTabId: 'a', closed: [] });
+    // Opened while the first window is still there, so it goes on from the same tab.
+    const second = makeStore(false, first.state);
+    const { tabs } = second.store.session()!;
+    await second.store.setSession({ tabs: [...tabs, tab('b', 'two')], activeTabId: 'b', closed: [] });
+    await first.store.setSession({ tabs: [tab('a', 'three')], activeTabId: 'a', closed: [] });
+
+    const restored = makeStore(false, first.state).store.session()!;
+    const consoles = [...restored.tabs, ...restored.closed];
+    expect(consoles.map((item) => item.kind === 'console' && item.sql).sort()).toEqual([
+      'one',
+      'three',
+      'two',
+    ]);
+    expect(new Set(consoles.map(({ id }) => id)).size).toBe(3);
+  });
+});
 
 describe('ConnectionStore groups', () => {
   it('turns a legacy free-text group into a real group once', async () => {

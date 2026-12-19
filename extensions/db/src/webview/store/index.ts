@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { DbCatalog, DbConfig } from '@lattice/protocol';
-import { DEFAULT_UI_CONFIG, plural } from '@lattice/protocol';
+import { connectionTarget, DEFAULT_UI_CONFIG, plural } from '@lattice/protocol';
 import { connectionSlice } from './connections';
 import { consoleSlice } from './console';
 import { groupSlice } from './groups';
@@ -8,7 +8,7 @@ import { importSlice } from './imports';
 import { redisSlice } from './redis';
 import type { DbUiState } from './state';
 import { tableSlice } from './table';
-import { fromSavedTab, tabSlice } from './tabs';
+import { emptied, fromSavedTab, tabSlice } from './tabs';
 import { toastSlice } from './toasts';
 import { viewSlice } from './views';
 
@@ -37,7 +37,15 @@ export const useDb = create<DbUiState>((set, get) => ({
 
   init(payload) {
     if (get().initialized) return;
-    const tabs = (payload.session?.tabs ?? []).map(fromSavedTab).filter((tab) => tab !== null);
+    const targets = new Map(
+      payload.connections.map(({ profile }) => [profile.id, connectionTarget(profile)]),
+    );
+    const tabs = (payload.session?.tabs ?? []).flatMap((saved) => {
+      const tab = fromSavedTab(saved);
+      if (!tab) return [];
+      const target = targets.get(saved.connectionId);
+      return [saved.target && target && saved.target !== target ? emptied(tab) : tab];
+    });
     set({
       initialized: true,
       connections: payload.connections,
