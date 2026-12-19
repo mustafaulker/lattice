@@ -1031,10 +1031,6 @@
   padding-right: var(--lat-space-5);
 }
 
-.git-hunk {
-  border-bottom: 1px solid var(--lat-hairline);
-}
-
 /* Only the unified view scrolls sideways. Its single grid column is as wide as
    the widest hunk, so a short hunk's tint still covers the scrolled area. */
 .git-diff-body.unified {
@@ -1068,7 +1064,7 @@
   font-size: var(--lat-mono-meta);
 }
 
-.git-hunk:first-child .git-hunk-head {
+.git-hunk-head.first {
   border-top: 0;
 }
 
