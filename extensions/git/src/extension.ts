@@ -35,6 +35,7 @@ class GitExtension {
   }
 
   private startTimer: ReturnType<typeof setTimeout> | undefined;
+  private disposed = false;
 
   /** Settings belong to the repository root, so per-folder overrides apply in multi-root workspaces. */
   private configScope(): vscode.Uri | undefined {
@@ -73,7 +74,10 @@ class GitExtension {
   }
 
   private async reset(): Promise<void> {
-    this.service = await findService();
+    const service = await findService();
+    // The window may have closed while the repository was being looked up.
+    if (this.disposed) return;
+    this.service = service;
     this.setupWatchers();
     if (GitPanel.current) {
       if (this.service) GitPanel.current.setService(this.service);
@@ -232,6 +236,8 @@ class GitExtension {
 
     try {
       const gitWatcher = fs.watch(path.join(root, '.git'), { recursive: true }, this.schedule);
+      // Deleting the repository raises an error that would otherwise be uncaught.
+      gitWatcher.on('error', () => gitWatcher.close());
       this.disposables.push({ dispose: () => gitWatcher.close() });
     } catch {
       // .git can be a file (worktrees/submodules); the workspace watcher still catches refs there.
@@ -248,6 +254,7 @@ class GitExtension {
   };
 
   dispose(): void {
+    this.disposed = true;
     if (this.startTimer) clearTimeout(this.startTimer);
     if (this.debounce) clearTimeout(this.debounce);
     this.autoFetch.dispose();

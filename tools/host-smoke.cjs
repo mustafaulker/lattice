@@ -554,8 +554,24 @@ async function smokeDb() {
   }
 }
 
+/** Closes the window while the delayed start-up is still looking for the repository. */
+async function smokeGitEarlyClose() {
+  const gitPath = path.join(__dirname, '..', 'extensions', 'git');
+  const extension = require(path.join(gitPath, 'dist', 'extension.js'));
+  const context = makeContext(gitPath);
+  extension.activate(context);
+  await new Promise((resolve) => setTimeout(resolve, 1201));
+  cleanup(extension, context);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  if (process.getActiveResourcesInfo().includes('FSEventWrap')) {
+    throw new Error('The Git extension left a file watcher open.');
+  }
+  console.log('Git host smoke: early close OK');
+}
+
 (async () => {
   await smokeGit();
+  await smokeGitEarlyClose();
   await smokeDb();
   console.log('HOST SMOKE PASSED');
   fs.rmSync(repo, { recursive: true, force: true });
