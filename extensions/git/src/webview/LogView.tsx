@@ -6,7 +6,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
 } from 'react';
-import type { GitCommit, GitCommitFile, GitRebasePlan, GitRefLabel } from '@lattice/protocol';
+import type { GitCommit, GitCommitFile, GitRefLabel } from '@lattice/protocol';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Button,
@@ -29,7 +29,6 @@ import { useGit, type GitLogFilter } from './store';
 import { CommitGraph, graphWidth } from './CommitGraph';
 import { DiffView } from './DiffView';
 import { RefsPane } from './RefsPane';
-import { RebaseDialog } from './RebaseDialog';
 import { useMultiSelect } from './selection';
 import { absoluteTime, dirPrefix, displayTime, fileName, shortSha, statusFromDiff } from './format';
 
@@ -105,7 +104,7 @@ export function LogView() {
   );
   const [filtersOpen, setFiltersOpen] = usePersistentState<boolean>('lattice.git.logFiltersOpen', false);
   const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null);
-  const [rebasePlan, setRebasePlan] = useState<GitRebasePlan | null>(null);
+  const rebasePlan = useGit((state) => state.rebasePlan);
   const scrollRef = useRef<HTMLDivElement>(null);
   const multi = useMultiSelect();
 
@@ -168,17 +167,6 @@ export function LogView() {
       );
   };
 
-  const openRebase = async (commit: GitCommit) => {
-    const state = useGit.getState();
-    const plan = await state.rebasePlan(commit.parents[0] ? { base: commit.parents[0] } : { root: true });
-    if (!plan) return;
-    if (plan.commits.length === 0) {
-      state.toast('warning', 'There are no local commits to rebase from here.');
-      return;
-    }
-    setRebasePlan(plan);
-  };
-
   const goToCommit = async () => {
     const value = await useGit.getState().input('Go to commit (hash, branch or tag)', '');
     if (!value?.trim()) return;
@@ -231,7 +219,8 @@ export function LogView() {
     {
       label: 'Interactive Rebase from Here…',
       icon: 'git-merge',
-      onSelect: () => void openRebase(commit),
+      onSelect: () =>
+        void useGit.getState().openRebase(commit.parents[0] ? { base: commit.parents[0] } : { root: true }),
     },
     { separator: true },
     {
@@ -766,16 +755,6 @@ export function LogView() {
         }
       />
       {menu && <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
-      {rebasePlan && (
-        <RebaseDialog
-          plan={rebasePlan}
-          onClose={() => setRebasePlan(null)}
-          onSubmit={async (params) => {
-            await useGit.getState().interactiveRebase(params);
-            setRebasePlan(null);
-          }}
-        />
-      )}
     </>
   );
 }

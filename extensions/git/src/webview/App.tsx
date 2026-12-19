@@ -31,6 +31,7 @@ import { BlameView } from './BlameView';
 import { HistoryView } from './HistoryView';
 import { ReflogView } from './ReflogView';
 import { CompareView } from './CompareView';
+import { RebaseDialog } from './RebaseDialog';
 import { ConsoleView } from './ConsoleView';
 import './git.css';
 
@@ -53,6 +54,7 @@ export function App() {
   const activeTabId = useGit((state) => state.activeTab);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0]!;
   const toasts = useGit((state) => state.toasts);
+  const rebasePlan = useGit((state) => state.rebasePlan);
   const diff = useGit((state) => state.diff);
   const diffLoading = useGit((state) => state.diffLoading);
   const diffError = useGit((state) => state.diffError);
@@ -148,52 +150,57 @@ export function App() {
 
   return (
     <div className="lat-app">
-      <Header />
-      <Tabs
-        tabs={tabs.map((tab) => ({
-          id: tab.id,
-          label: tab.title,
-          icon: TAB_ICONS[tab.kind],
-          closable: tab.closable,
-          badge: tab.kind === 'changes' ? String(changesCount) : undefined,
-        }))}
-        activeId={activeTab.id}
-        onSelect={(id) => useGit.getState().activateTab(id)}
-        onClose={(id) => useGit.getState().closeTab(id)}
-      />
-      <div className="lat-main">
-        {activeTab.kind === 'log' && <LogView />}
-        {activeTab.kind === 'changes' && <ChangesView />}
-        {activeTab.kind === 'diff' && (
-          <DiffView
-            diff={diff}
-            loading={diffLoading}
-            error={diffError}
-            selectedHunks={selectedHunks}
-            onToggleHunk={(id) => {
-              const current = useGit.getState().selectedHunks;
-              useGit
-                .getState()
-                .setHunks(current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
-            }}
-            onToggleAll={(checked) => {
-              const diff = useGit.getState().diff;
-              useGit.getState().setHunks(checked ? (diff?.hunks.map((hunk) => hunk.id) ?? []) : []);
-            }}
-            onOpenFile={
-              diff ? () => void useGit.getState().openInEditor(diff.path, activeTab.sha) : undefined
-            }
-            openFileTitle="Open the file in the editor (falls back to the commit's version when it is not in the working tree)"
-            onCopy={(text) => void useGit.getState().copy(text)}
-          />
-        )}
-        {activeTab.kind === 'blame' && <BlameView />}
-        {activeTab.kind === 'history' && <HistoryView />}
-        {activeTab.kind === 'reflog' && <ReflogView />}
-        {activeTab.kind === 'compare' && <CompareView tab={activeTab} />}
-        {activeTab.kind === 'console' && <ConsoleView />}
+      <div className="git-window" inert={rebasePlan !== null}>
+        <Header />
+        <Tabs
+          tabs={tabs.map((tab) => ({
+            id: tab.id,
+            label: tab.title,
+            icon: TAB_ICONS[tab.kind],
+            closable: tab.closable,
+            badge: tab.kind === 'changes' ? String(changesCount) : undefined,
+          }))}
+          activeId={activeTab.id}
+          onSelect={(id) => useGit.getState().activateTab(id)}
+          onClose={(id) => useGit.getState().closeTab(id)}
+        />
+        <div className="lat-main">
+          {activeTab.kind === 'log' && <LogView />}
+          {activeTab.kind === 'changes' && <ChangesView />}
+          {activeTab.kind === 'diff' && (
+            <DiffView
+              diff={diff}
+              loading={diffLoading}
+              error={diffError}
+              selectedHunks={selectedHunks}
+              onToggleHunk={(id) => {
+                const current = useGit.getState().selectedHunks;
+                useGit
+                  .getState()
+                  .setHunks(
+                    current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
+                  );
+              }}
+              onToggleAll={(checked) => {
+                const diff = useGit.getState().diff;
+                useGit.getState().setHunks(checked ? (diff?.hunks.map((hunk) => hunk.id) ?? []) : []);
+              }}
+              onOpenFile={
+                diff ? () => void useGit.getState().openInEditor(diff.path, activeTab.sha) : undefined
+              }
+              openFileTitle="Open the file in the editor (falls back to the commit's version when it is not in the working tree)"
+              onCopy={(text) => void useGit.getState().copy(text)}
+            />
+          )}
+          {activeTab.kind === 'blame' && <BlameView />}
+          {activeTab.kind === 'history' && <HistoryView />}
+          {activeTab.kind === 'reflog' && <ReflogView />}
+          {activeTab.kind === 'compare' && <CompareView tab={activeTab} />}
+          {activeTab.kind === 'console' && <ConsoleView />}
+        </div>
+        <StatusLine />
       </div>
-      <StatusLine />
+      {rebasePlan && <RebaseDialog plan={rebasePlan} />}
       <ToastStack toasts={toasts} onDismiss={useGit.getState().dismissToast} />
     </div>
   );

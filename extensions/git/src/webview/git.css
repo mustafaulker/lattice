@@ -2136,6 +2136,11 @@
 }
 
 /* ── Interactive rebase dialog ── */
+/* Groups the window below the dialog, which is inert while the dialog is open. */
+.git-window {
+  display: contents;
+}
+
 .git-modal-backdrop {
   position: fixed;
   inset: 0;

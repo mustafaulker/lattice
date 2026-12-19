@@ -122,6 +122,8 @@ interface GitUiState {
   historyLoading: boolean;
   reflog: GitReflogEntry[] | null;
   reflogLoading: boolean;
+  /** Commits of the open rebase dialog. */
+  rebasePlan: GitRebasePlan | null;
   stashEntries: GitStashEntry[];
   worktrees: GitWorktree[];
   consoleEntries: GitConsoleEntry[];
@@ -226,7 +228,8 @@ interface GitUiState {
   fixupCommit(sha: string, target: string): Promise<void>;
   squashCommits(shas: string[], suggestedMessage: string): Promise<void>;
   dropCommits(shas: string[]): Promise<void>;
-  rebasePlan(params: GitRebasePlanParams): Promise<GitRebasePlan | null>;
+  openRebase(params: GitRebasePlanParams): Promise<void>;
+  closeRebase(): void;
   interactiveRebase(params: GitInteractiveRebaseParams): Promise<void>;
   continueOperation(): Promise<void>;
   skipOperation(): Promise<void>;
@@ -329,6 +332,7 @@ const REPO_DEFAULTS = {
   historyLoading: false,
   reflog: null,
   reflogLoading: false,
+  rebasePlan: null,
   stashEntries: [],
   worktrees: [],
   consoleEntries: [],
@@ -1223,16 +1227,22 @@ export const useGit = create<GitUiState>((set, get) => ({
       `Dropped ${shas.length} ${shas.length === 1 ? 'commit' : 'commits'}.`,
     );
   },
-  async rebasePlan(params) {
+  async openRebase(params) {
     try {
-      return await bridge.request<GitRebasePlan>(GIT_METHODS.rebasePlan, params);
+      const plan = await bridge.request<GitRebasePlan>(GIT_METHODS.rebasePlan, params);
+      if (plan.commits.length > 0) set({ rebasePlan: plan });
+      else get().toast('warning', 'There are no local commits to rebase from here.');
     } catch (error) {
       get().toast('error', 'Could not load the rebase plan.', errorDetail(error));
-      return null;
     }
   },
+  closeRebase() {
+    set({ rebasePlan: null });
+  },
   async interactiveRebase(params) {
-    await get().runAction(GIT_METHODS.interactiveRebase, params, 'Rebase finished.');
+    const result = await get().runAction(GIT_METHODS.interactiveRebase, params, 'Rebase finished.');
+    // Keep the edited plan unless it ran; one that stopped on a conflict has started.
+    if (result.ok || get().repo?.operation === 'rebase') get().closeRebase();
   },
   async continueOperation() {
     const operation = get().repo?.operation ?? 'operation';
