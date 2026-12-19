@@ -1,6 +1,6 @@
 # Lattice
 
-[![CI](https://github.com/mustafaulker/lattice/actions/workflows/ci.yml/badge.svg)](https://github.com/mustafaulker/lattice/actions/workflows/ci.yml)
+[![Release](https://github.com/mustafaulker/lattice/actions/workflows/release.yml/badge.svg)](https://github.com/mustafaulker/lattice/actions/workflows/release.yml)
 
 Git and database tool windows for VS Code.
 
