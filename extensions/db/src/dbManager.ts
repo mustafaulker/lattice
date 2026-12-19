@@ -36,10 +36,25 @@ import type {
   ValueLookupParams,
 } from '@lattice/protocol';
 import { ConnectionStore } from './connectionStore';
-import { PgService } from './pgService';
-import { RedisService } from './redisService';
+import type { PgService } from './pgService';
+import type { RedisService } from './redisService';
 
 type Service = PgService | RedisService;
+
+// The drivers load on the first connection, so opening an editor window stays cheap.
+async function createPgService(profile: ConnectionProfile, password?: string): Promise<PgService> {
+  const { PgService } = await import('./pgService');
+  return new PgService(profile, password);
+}
+
+async function createRedisService(profile: ConnectionProfile, password?: string): Promise<RedisService> {
+  const { RedisService } = await import('./redisService');
+  return new RedisService(profile, password);
+}
+
+function isPg(service: Service): service is PgService {
+  return service.profile.kind === 'postgres';
+}
 
 export class DbManager {
   private readonly services = new Map<string, Service>();
@@ -69,13 +84,13 @@ export class DbManager {
     const target = this.connectTarget(profile);
     if (profile.kind === 'postgres') {
       if (!profile.user) throw new Error('A PostgreSQL user is required.');
-      const service = new PgService(target, password);
+      const service = await createPgService(target, password);
       await service.connect();
       const version = await service.pool.query('select version() as version');
       this.versions.set(id, String(version.rows[0]?.version ?? ''));
       this.services.set(id, service);
     } else {
-      const service = new RedisService(target, password);
+      const service = await createRedisService(target, password);
       await service.connect();
       const info = await service.command(['INFO', 'server']);
       const text = typeof info.value === 'string' ? info.value : '';
@@ -100,7 +115,7 @@ export class DbManager {
       id: service.profile.id,
       connected: true,
       serverVersion: this.versions.get(service.profile.id),
-      currentDatabase: service instanceof PgService ? service.profile.database : `db${service.database}`,
+      currentDatabase: isPg(service) ? service.profile.database : `db${service.database}`,
     };
   }
 
@@ -121,13 +136,13 @@ export class DbManager {
 
   redis(id: string): RedisService {
     const service = this.activeService(id);
-    if (!(service instanceof RedisService)) throw new Error('This is not a Redis connection.');
+    if (isPg(service)) throw new Error('This is not a Redis connection.');
     return service;
   }
 
   pg(id: string): PgService {
     const service = this.activeService(id);
-    if (!(service instanceof PgService)) throw new Error('This is not a PostgreSQL connection.');
+    if (!isPg(service)) throw new Error('This is not a PostgreSQL connection.');
     return service;
   }
 
@@ -224,7 +239,7 @@ export class DbManager {
     const actualPassword = password ?? (await this.store.password(profile.id));
     const target = this.connectTarget(profile);
     if (profile.kind === 'postgres') {
-      const service = new PgService(target, actualPassword);
+      const service = await createPgService(target, actualPassword);
       try {
         await service.connect();
         const version = await service.pool.query('select version() as version');
@@ -244,7 +259,7 @@ export class DbManager {
         await service.dispose();
       }
     }
-    const service = new RedisService(target, actualPassword);
+    const service = await createRedisService(target, actualPassword);
     try {
       await service.connect();
       return { ok: true, message: 'Connection successful.', latencyMs: Date.now() - started };
@@ -305,7 +320,7 @@ export class DbManager {
 
   async lookupValues(params: ValueLookupParams): Promise<string[]> {
     const service = this.services.get(params.connectionId);
-    if (!(service instanceof PgService)) return [];
+    if (!service || !isPg(service)) return [];
     return service.values(params);
   }
 

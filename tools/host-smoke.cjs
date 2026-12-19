@@ -513,6 +513,15 @@ async function smokeDb() {
     if (!Array.isArray(connections)) throw new Error('DB connection listing failed.');
     console.log('DB host smoke: connection listing OK');
 
+    for (const kind of ['postgres', 'redis']) {
+      const profile = { id: `smoke-${kind}`, kind, name: kind, host: '127.0.0.1', port: 1, user: 'smoke' };
+      const tested = await rpc(panel, kind === 'redis' ? 9011 : 9010, 'db/testConnection', { profile });
+      if (tested?.ok !== false || !/ECONNREFUSED|connect/i.test(tested.message)) {
+        throw new Error(`The ${kind} driver did not load: ${tested?.message}`);
+      }
+    }
+    console.log('DB host smoke: both drivers load on demand');
+
     const port = Number(process.env.DB_SMOKE_PORT);
     if (port) {
       const saved = await rpc(panel, 9003, 'db/saveConnection', {

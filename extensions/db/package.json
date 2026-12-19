@@ -179,11 +179,11 @@
     "@codemirror/lang-sql": "^6.10.0",
     "@lattice/protocol": "*",
     "@lattice/ui": "*",
+    "@redis/client": "^6.4.0",
     "pg": "^8.23.1",
     "pg-cursor": "^2.22.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "redis": "^6.4.0",
     "sql-formatter": "^15.10.1",
     "zustand": "^5.1.0"
   },
