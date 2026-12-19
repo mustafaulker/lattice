@@ -602,7 +602,12 @@ export class GitService {
   }
 
   async getFileDiff(params: GitFileDiffParams): Promise<FileDiff | null> {
-    return (await this.readFileDiff(params))?.diff ?? null;
+    const { path, scope } = params;
+    // Git shows a conflict with one column per side; against HEAD it reads like any other change.
+    const conflict = scope === 'worktree' && (await this.run(['ls-files', '-u', '--', literalPath(path)]));
+    const shown: GitFileDiffParams =
+      conflict && conflict.stdout ? { path, scope: 'compare', base: 'HEAD', workingTree: true } : params;
+    return (await this.readFileDiff(shown))?.diff ?? null;
   }
 
   /**

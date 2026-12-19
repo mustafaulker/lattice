@@ -92,7 +92,8 @@ export function ReflogView() {
               >
                 <span className="col-selector mono">{entry.selector}</span>
                 <span className={`col-action git-reflog-action ${actionTone(entry.action)}`}>
-                  {entry.action}
+                  {/* `merge feat/x` and `commit (initial)` would not fit. */}
+                  {entry.action.split(' ')[0]}
                 </span>
                 <span className="col-subject">{subjectOf(entry)}</span>
                 <span className="col-sha mono">{shortSha(entry.sha)}</span>

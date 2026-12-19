@@ -110,7 +110,7 @@ export function RowCheckbox({
   );
 }
 
-type MenuEvent = Pick<ReactMouseEvent, 'clientX' | 'clientY' | 'currentTarget' | 'preventDefault'>;
+type MenuEvent = Pick<ReactMouseEvent, 'type' | 'clientX' | 'clientY' | 'currentTarget' | 'preventDefault'>;
 
 /** A context menu that returns the focus to where it was opened from when the keyboard closes it. */
 export function useMenu(): { menu: ReactNode; openMenu: (event: MenuEvent, entries: MenuEntry[]) => void } {
@@ -119,9 +119,10 @@ export function useMenu(): { menu: ReactNode; openMenu: (event: MenuEvent, entri
   const openMenu = useCallback((event: MenuEvent, entries: MenuEntry[]) => {
     event.preventDefault();
     origin.current = document.activeElement;
-    // A button pressed with the keyboard has no pointer position.
-    const box = event.clientX || event.clientY ? null : event.currentTarget.getBoundingClientRect();
-    setState({ x: box?.left ?? event.clientX, y: box?.bottom ?? event.clientY, entries });
+    // Below a button, and at the pointer for a right click; the menu key has no pointer position.
+    const isPointer = event.type === 'contextmenu' && (event.clientX || event.clientY);
+    const box = isPointer ? null : event.currentTarget.getBoundingClientRect();
+    setState({ x: box?.left ?? event.clientX, y: box ? box.bottom + 4 : event.clientY, entries });
   }, []);
   const menu = state && (
     <ContextMenu

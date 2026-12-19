@@ -1567,6 +1567,8 @@ async function askAndRun(
 
 /** A file is in the staged group when its index moved, in the worktree group otherwise. */
 export function entryInScope(entry: GitStatusEntry, scope: 'worktree' | 'staged'): boolean {
+  // A conflict has entries in the index, but nothing of it is staged.
+  if (entry.conflicted) return scope === 'worktree';
   return scope === 'staged' ? entry.index !== '.' : entry.worktree !== '.' || entry.status === 'untracked';
 }
 

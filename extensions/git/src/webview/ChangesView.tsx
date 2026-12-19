@@ -50,7 +50,7 @@ export function ChangesView() {
 
   const staged = useMemo(() => repo.entries.filter((entry) => entryInScope(entry, 'staged')), [repo.entries]);
   const unstaged = useMemo(
-    () => repo.entries.filter((entry) => entryInScope(entry, 'worktree') || entry.conflicted),
+    () => repo.entries.filter((entry) => entryInScope(entry, 'worktree')),
     [repo.entries],
   );
   const stagedOrder = useMemo(() => staged.map((entry) => rowKey('staged', entry.path)), [staged]);
@@ -257,8 +257,24 @@ export function ChangesView() {
   const lineSelection = useGit((state) => state.lineSelection);
   const lineCount = Object.values(lineSelection).reduce((sum, indexes) => sum + indexes.length, 0);
   const clearLines = () => useGit.getState().clearLines();
+  // The parts of a conflict cannot be staged one by one.
+  const conflict = selection?.entry.conflicted ? selection.entry.path : null;
   const hunkActions =
-    selection && diff?.hunks.length && lineCount > 0 ? (
+    conflict !== null ? (
+      <>
+        {(['ours', 'theirs'] as const).map((side) => (
+          <Button
+            key={side}
+            icon="check"
+            title={`Take the whole file from ${side === 'ours' ? 'the current branch' : 'the other side'}`}
+            disabled={!!busy}
+            onClick={() => void useGit.getState().resolveConflict(conflict, side)}
+          >
+            Accept {side === 'ours' ? 'Ours' : 'Theirs'}
+          </Button>
+        ))}
+      </>
+    ) : selection && diff?.hunks.length && lineCount > 0 ? (
       <>
         <Button
           variant="primary"
@@ -497,11 +513,13 @@ export function ChangesView() {
           onToggleAll={(checked) =>
             useGit.getState().setChangesHunks(checked ? (diff?.hunks.map((hunk) => hunk.id) ?? []) : [])
           }
-          interactive
+          interactive={conflict === null}
           selectedLines={lineSelection}
-          onToggleLine={(hunkId, index) => useGit.getState().toggleLine(hunkId, index)}
+          onToggleLine={
+            conflict === null ? (hunkId, index) => useGit.getState().toggleLine(hunkId, index) : undefined
+          }
           actions={hunkActions}
-          scopeLabel={scope === 'staged' ? 'staged' : 'working tree'}
+          scopeLabel={conflict !== null ? 'conflict' : scope === 'staged' ? 'staged' : 'working tree'}
           onCopy={(text) => void useGit.getState().copy(text)}
           onOpenFile={diff ? () => void useGit.getState().openInEditor(diff.path, 'HEAD') : undefined}
           openFileTitle="Open the file in the editor (falls back to the repository version when it is deleted in the working tree)"
@@ -681,7 +699,7 @@ function CommitPanel() {
   const author = useGit((state) => state.author);
   const runHooks = useGit((state) => state.runHooks);
   const busy = useGit((state) => state.busy);
-  const stagedCount = repo.entries.filter((entry) => entry.index !== '.').length;
+  const stagedCount = repo.entries.filter((entry) => entryInScope(entry, 'staged')).length;
   const [showAuthor, setShowAuthor] = usePersistentState<boolean>('lattice.git.commitAuthorOpen', false);
   const [showOptions, setShowOptions] = usePersistentState<boolean>('lattice.git.commitOptionsOpen', true);
 

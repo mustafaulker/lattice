@@ -193,7 +193,6 @@ export function CompareView({ tab }: { tab: CompareTab }) {
           diff={diff}
           loading={diffLoading}
           error={diffError}
-          leading={selected ? <span className="git-compare-file">{selected.path}</span> : undefined}
           onOpenFile={
             selected
               ? () =>
