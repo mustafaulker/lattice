@@ -1439,10 +1439,13 @@ export class GitService {
     this.rebaseHelper = { dir, env, config };
     // --autostash keeps uncommitted work safe while local commits are replayed.
     const args = ['rebase', '-i', '--autostash', ...(plan.root ? ['--root'] : [plan.base!])];
+    const stash = () => this.run(['rev-parse', '--verify', '--quiet', 'refs/stash']);
+    const before = await stash();
     const result = await this.run(args, { env, config });
     if (result.code === 0) {
       await this.cleanupRebaseHelper();
-      if (/autostash resulted in conflicts/i.test(result.stdout + result.stderr)) {
+      // Git reports success, but leaves the changes in the stash when they no longer apply.
+      if ((await stash()).stdout !== before.stdout) {
         return {
           ok: false,
           message: 'The commits were changed, but your uncommitted changes conflict. The stash has a copy.',
