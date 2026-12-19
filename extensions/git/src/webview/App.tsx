@@ -15,6 +15,7 @@ import {
   ToastStack,
   applyUiConfig,
   bridge,
+  errorDetail,
   useTabShortcuts,
   type IconName,
   type ToastItem,
@@ -112,6 +113,16 @@ export function App() {
   }, []);
 
   useEffect(() => syncDraft(), []);
+
+  // Most actions are started without waiting for them; a failed one must still be seen.
+  useEffect(() => {
+    const onRejection = (event: PromiseRejectionEvent) => {
+      event.preventDefault();
+      useGit.getState().toast('error', 'The action failed.', errorDetail(event.reason));
+    };
+    window.addEventListener('unhandledrejection', onRejection);
+    return () => window.removeEventListener('unhandledrejection', onRejection);
+  }, []);
 
   if (!initialized) {
     return (

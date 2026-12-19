@@ -17,6 +17,9 @@ export async function syncEditorTheme(theme: EditorTheme | undefined): Promise<v
   applyEditorTheme(theme);
   const background = editorBackground();
   if (!background || !theme?.background || theme.background.toLowerCase() === background) return;
-  const resolved = await bridge.request<EditorTheme | undefined>(GIT_METHODS.resolveTheme, { background });
+  // The colours already painted stay when the lookup fails.
+  const resolved = await bridge
+    .request<EditorTheme | undefined>(GIT_METHODS.resolveTheme, { background })
+    .catch(() => undefined);
   if (resolved && Array.isArray(resolved.tokenColors)) applyEditorTheme(resolved);
 }
