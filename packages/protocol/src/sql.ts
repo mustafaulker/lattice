@@ -1,7 +1,6 @@
 import { isNumericType } from './db';
 
-/** `sqlpp` is SQL++, the query language of Couchbase. */
-export type SqlDialect = 'postgres' | 'mysql' | 'sqlite' | 'sqlpp';
+export type SqlDialect = 'postgres' | 'sqlite';
 
 export interface SqlStatement {
   text: string;
@@ -17,7 +16,6 @@ export interface SqlStatement {
  */
 export function splitSqlStatements(sql: string, dialect: SqlDialect = 'postgres'): SqlStatement[] {
   const statements: SqlStatement[] = [];
-  let delimiter = ';';
   let start = 0;
   let index = 0;
   let body = new BodyTracker();
@@ -37,23 +35,14 @@ export function splitSqlStatements(sql: string, dialect: SqlDialect = 'postgres'
       index = skipped;
       continue;
     }
-    if (dialect === 'mysql' && body.isEmpty) {
-      // A command of the mysql client, not of the server; scripts with routines depend on it.
-      const command = /^delimiter[ \t]+(\S+)[^\n]*(?:\n|$)/i.exec(sql.slice(index, index + 200));
-      if (command) {
-        delimiter = command[1]!;
-        start = index += command[0].length;
-        continue;
-      }
-    }
     const word = /[A-Za-z_]/.test(sql[index]!) ? /^[\w$]+/.exec(sql.slice(index, index + 200))![0] : '';
     if (word) {
       index += word.length;
-      body.read(word.toLowerCase(), () => /^\s*(\w*)/.exec(sql.slice(index, index + 50))![1]!.toLowerCase());
+      body.read(word.toLowerCase());
       continue;
     }
-    if (sql.startsWith(delimiter, index) && (delimiter !== ';' || !body.isOpen)) {
-      finish(index, index + delimiter.length);
+    if (sql[index] === ';' && !body.isOpen) {
+      finish(index, index + 1);
       continue;
     }
     index++;
@@ -75,7 +64,7 @@ export function statementAtOffset(
   );
 }
 
-const ROUTINES = new Set(['trigger', 'procedure', 'function', 'event']);
+const ROUTINES = new Set(['trigger', 'procedure', 'function']);
 const OTHER_OBJECTS = new Set(['table', 'view', 'index', 'type', 'schema', 'database', 'user', 'role']);
 
 /** Follows `begin … end` in the statement that creates a trigger or a stored routine. */
@@ -84,24 +73,17 @@ class BodyTracker {
   private object = '';
   private depth = 0;
 
-  get isEmpty(): boolean {
-    return this.first === '';
-  }
-
   get isOpen(): boolean {
     return this.depth > 0;
   }
 
-  read(word: string, next: () => string): void {
+  read(word: string): void {
     this.first ||= word;
     if (this.first !== 'create') return;
     if (!this.object && (ROUTINES.has(word) || OTHER_OBJECTS.has(word))) this.object = word;
     if (!ROUTINES.has(this.object)) return;
     if (word === 'begin' || word === 'case') this.depth++;
-    // `end if` and `end loop` close blocks that are not counted.
-    else if (word === 'end' && !/^(?:if|loop|while|repeat|for)$/.test(next())) {
-      this.depth = Math.max(0, this.depth - 1);
-    }
+    else if (word === 'end') this.depth = Math.max(0, this.depth - 1);
   }
 }
 
@@ -146,14 +128,12 @@ export function redactPasswords(sql: string): string {
   }, sql);
 }
 
-export function quoteIdent(name: string, dialect: SqlDialect = 'postgres'): string {
-  return dialect === 'mysql' || dialect === 'sqlpp'
-    ? `\`${name.replace(/`/g, '``')}\``
-    : `"${name.replace(/"/g, '""')}"`;
+export function quoteIdent(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
 }
 
-export function qualifiedName(schema: string, name: string, dialect: SqlDialect = 'postgres'): string {
-  return `${quoteIdent(schema, dialect)}.${quoteIdent(name, dialect)}`;
+export function qualifiedName(schema: string, name: string): string {
+  return `${quoteIdent(schema)}.${quoteIdent(name)}`;
 }
 
 /** The offset after the comment, string or quoted name at `index`, or `index` when there is none. */
@@ -161,12 +141,9 @@ function skipQuoted(sql: string, index: number, dialect: SqlDialect): number {
   const comment = skipComment(sql, index, dialect);
   if (comment > index) return comment;
   const ch = sql[index];
-  const escapes = dialect === 'mysql' || dialect === 'sqlpp';
-  if (ch === "'") {
-    return skipUntil(sql, index, "'", escapes || isEscapeString(sql, index, dialect));
-  }
-  if (ch === '"') return skipUntil(sql, index, '"', escapes);
-  if (ch === '`' && dialect !== 'postgres') return skipUntil(sql, index, '`', false);
+  if (ch === "'") return skipUntil(sql, index, "'", isEscapeString(sql, index, dialect));
+  if (ch === '"') return skipUntil(sql, index, '"', false);
+  if (ch === '`' && dialect === 'sqlite') return skipUntil(sql, index, '`', false);
   if (ch === '[' && dialect === 'sqlite') {
     const end = sql.indexOf(']', index);
     return end === -1 ? sql.length : end + 1;
@@ -176,17 +153,11 @@ function skipQuoted(sql: string, index: number, dialect: SqlDialect): number {
 }
 
 function skipComment(sql: string, index: number, dialect: SqlDialect): number {
-  const isLine =
-    (dialect === 'mysql' && sql[index] === '#') ||
-    (sql.startsWith('--', index) &&
-      (dialect !== 'mysql' || /^(?:\s|$)/.test(sql.slice(index + 2, index + 3))));
-  if (isLine) {
+  if (sql.startsWith('--', index)) {
     const end = sql.indexOf('\n', index);
     return end === -1 ? sql.length : end;
   }
   if (!sql.startsWith('/*', index)) return index;
-  // MySQL runs what stands in /*! … */.
-  if (dialect === 'mysql' && sql[index + 2] === '!') return index;
   let depth = 1;
   let i = index + 2;
   while (i < sql.length && depth > 0) {
@@ -242,20 +213,18 @@ export function insertStatements(
   columns: { name: string; dataType?: string }[],
   rows: (string | null)[][],
   table = ['exported_values'],
-  dialect: SqlDialect = 'postgres',
 ): string {
-  const target = table.map((part) => quoteIdent(part, dialect)).join('.');
-  const names = columns.map((column) => quoteIdent(column.name, dialect)).join(', ');
+  const target = table.map(quoteIdent).join('.');
+  const names = columns.map((column) => quoteIdent(column.name)).join(', ');
   const numbers = columns.map((column) => isNumericType(column.dataType));
-  const binary = columns.map((column) => /blob|binary/i.test(column.dataType ?? ''));
+  const binary = columns.map((column) => /blob/i.test(column.dataType ?? ''));
   const statements = rows.map((row) => {
     const values = row.map((value, index) => {
       if (value === null) return 'NULL';
       if (numbers[index] && /^-?\d+(\.\d+)?$/.test(value)) return value;
-      // Both engines show bytes as a literal they can read back.
-      if (binary[index] && /^(?:0x(?:[0-9a-f]{2})+|x'(?:[0-9a-f]{2})*')$/i.test(value)) return value;
-      const text = dialect === 'mysql' ? value.replace(/\\/g, '\\\\') : value;
-      return `'${text.replace(/'/g, "''")}'`;
+      // SQLite shows bytes as a literal it can read back.
+      if (binary[index] && /^x'(?:[0-9a-f]{2})*'$/i.test(value)) return value;
+      return `'${value.replace(/'/g, "''")}'`;
     });
     return `INSERT INTO ${target} (${names}) VALUES (${values.join(', ')});`;
   });

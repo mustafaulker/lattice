@@ -6,16 +6,6 @@ import type {
   DbSearchParams,
   DbSearchResult,
   DdlResult,
-  DocumentCatalog,
-  DocumentDeleteParams,
-  DocumentFindParams,
-  DocumentFindResult,
-  DocumentIndex,
-  DocumentKeyParams,
-  DocumentParams,
-  DocumentQuery,
-  DocumentRow,
-  DocumentSaveParams,
   EditPreview,
   EditRequest,
   EditResult,
@@ -81,20 +71,6 @@ export interface SqlService extends ConsoleService {
   cancelSession?(pid: number, terminate: boolean): Promise<{ ok: boolean; message: string }>;
 }
 
-/** A document database: collections, queries and edits of whole documents. */
-export interface DocumentService extends DbService {
-  documents(): Promise<DocumentCatalog>;
-  find(params: DocumentFindParams): Promise<DocumentFindResult>;
-  /** Whether running the query would write, as a MongoDB pipeline with `$out` does. */
-  writes(query: DocumentQuery): boolean;
-  read(params: DocumentKeyParams): Promise<DocumentRow>;
-  count(params: DocumentParams & { query: DocumentQuery }): Promise<number>;
-  /** Saves a whole document, unless it differs from `original` by now. Returns its stored form. */
-  save(params: DocumentSaveParams): Promise<DocumentRow>;
-  delete(params: DocumentDeleteParams): Promise<void>;
-  indexes(params: DocumentParams): Promise<DocumentIndex[]>;
-}
-
 /** A script that stopped half way; the results before the failure are real and belong on screen. */
 export class ScriptError extends Error {
   readonly detail?: string;
@@ -137,6 +113,4 @@ export const MESSAGES = {
     'A row was changed or deleted after it was loaded. Nothing was saved; reload the table to see its current values.',
   severalRows: 'The primary key matches more than one row. Nothing was saved.',
   notInserted: 'The database did not insert a row, perhaps because of a trigger. Nothing was saved.',
-  documentChanged:
-    'The document was changed or deleted after it was loaded. Nothing was saved; reload it to see its current state.',
 } as const;

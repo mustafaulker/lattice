@@ -37,17 +37,13 @@ import type {
 import { DB_KINDS, redactPasswords } from '@lattice/protocol';
 import { ConnectionStore } from './connectionStore';
 import type { RedisService } from './redisService';
-import type { ConsoleService, DbService, DocumentService, SqlService } from './services';
+import type { ConsoleService, DbService, SqlService } from './services';
 
 // A driver loads with the first connection that needs it, so opening an editor window stays cheap.
 const DRIVERS: Record<DbKind, (profile: ConnectionProfile, password?: string) => Promise<DbService>> = {
   postgres: async (profile, password) => new (await import('./pgService')).PgService(profile, password),
-  mysql: async (profile, password) => new (await import('./mysqlService')).MysqlService(profile, password),
   sqlite: async (profile) => new (await import('./sqliteService')).SqliteService(profile),
   redis: async (profile, password) => new (await import('./redisService')).RedisService(profile, password),
-  mongodb: async (profile, password) => new (await import('./mongoService')).MongoService(profile, password),
-  couchbase: async (profile, password) =>
-    new (await import('./couchbaseService')).CouchbaseService(profile, password),
 };
 
 /** A database error with the detail and hint the server sent along. */
@@ -139,14 +135,6 @@ export class DbManager {
     const service = this.activeService(id);
     if (DB_KINDS[service.profile.kind].family !== 'sql') throw new Error('This connection has no tables.');
     return service as SqlService;
-  }
-
-  documents(id: string): DocumentService {
-    const service = this.activeService(id);
-    if (DB_KINDS[service.profile.kind].family !== 'documents') {
-      throw new Error('This connection has no documents.');
-    }
-    return service as DocumentService;
   }
 
   private console(id: string): ConsoleService {

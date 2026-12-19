@@ -1228,7 +1228,7 @@ export class PgService implements SqlService {
         }
         const paramsList = columns.map((column) => values[column] ?? null);
         statements.push({
-          sql: `insert into ${meta.qualified} (${columns.map((name) => quoteIdent(name)).join(', ')}) values (${columns.map((_, index) => `$${index + 1}`).join(', ')})`,
+          sql: `insert into ${meta.qualified} (${columns.map(quoteIdent).join(', ')}) values (${columns.map((_, index) => `$${index + 1}`).join(', ')})`,
           params: paramsList,
         });
       } else if (edit.kind === 'delete') {

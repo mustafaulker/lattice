@@ -47,26 +47,12 @@ SELECT 1;`;
   it('never cuts the body of a trigger or routine', () => {
     const trigger =
       "CREATE TRIGGER t AFTER DELETE ON a BEGIN DELETE FROM b WHERE id = CASE WHEN old.id > 0 THEN old.id ELSE 'x;y' END; DELETE FROM c; END";
-    for (const dialect of ['sqlite', 'mysql', 'postgres'] as const) {
+    for (const dialect of ['sqlite', 'postgres'] as const) {
       const result = splitSqlStatements(`${trigger};\nselect 1;`, dialect);
       expect(result.map((item) => item.text)).toEqual([trigger, 'select 1']);
     }
-    const routine = 'create definer=`root`@`%` procedure p() begin if 1 then delete from a; end if; end';
-    expect(splitSqlStatements(`delimiter //\n${routine} //\ndelimiter ;\nselect 1;`, 'mysql')).toMatchObject([
-      { text: routine },
-      { text: 'select 1' },
-    ]);
-    expect(splitSqlStatements('create table event (begin date); drop table x;', 'mysql')).toHaveLength(2);
-  });
-
-  it('reads strings and comments the way each database does', () => {
-    const texts = (sql: string, dialect: 'mysql' | 'sqlite') =>
-      splitSqlStatements(sql, dialect).map((item) => item.text);
-    expect(texts("select 'a\\'; delete from t; -- '", 'mysql')).toHaveLength(1);
-    expect(texts("select 'a\\'; delete from t;", 'sqlite')).toHaveLength(2);
-    expect(texts('select 1 # ; no\n; select `a;b`; select 5--1', 'mysql')).toHaveLength(3);
-    expect(texts('select [a;b] from t; select 2', 'sqlite')).toHaveLength(2);
-    expect(texts('/*!40101 SET NAMES utf8 */;', 'mysql')).toHaveLength(1);
+    expect(splitSqlStatements('create table trigger (begin date); drop table x;')).toHaveLength(2);
+    expect(splitSqlStatements('select [a;b] from `c;d`; select 2', 'sqlite')).toHaveLength(2);
   });
 
   it('drops comment-only fragments and returns offsets', () => {

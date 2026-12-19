@@ -361,8 +361,6 @@ function validateProfile(profile: ConnectionProfile): ConnectionProfile {
     file,
     database: text(profile.database),
     user: text(profile.user),
-    authDatabase: text(profile.authDatabase),
-    options: text(profile.options),
     sslCaPath: text(profile.sslCaPath),
     group: text(profile.group),
     ssl: profile.ssl ?? 'disable',

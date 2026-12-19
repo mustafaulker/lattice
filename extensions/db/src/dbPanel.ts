@@ -7,11 +7,6 @@ import type {
   ConnectionProfile,
   DbConfig,
   DbActivityParams,
-  DocumentDeleteParams,
-  DocumentFindParams,
-  DocumentKeyParams,
-  DocumentParams,
-  DocumentSaveParams,
   DbInitPayload,
   DbSearchParams,
   SaveGroupParams,
@@ -196,7 +191,6 @@ export class DbPanel {
         return {
           state,
           catalog: family === 'sql' ? await this.manager.catalog(id) : undefined,
-          documents: family === 'documents' ? await this.manager.documents(id).documents() : undefined,
           redisDatabases: family === 'keys' ? await this.manager.redisDatabases(id) : undefined,
         } satisfies ConnectResult;
       }
@@ -387,48 +381,6 @@ export class DbPanel {
         await this.manager.redisSave(params);
         return { ok: true };
       }
-      case DB_METHODS.documentCatalog:
-        return this.manager.documents(String(p.connectionId)).documents();
-      case DB_METHODS.documentFind: {
-        const params = p as unknown as DocumentFindParams;
-        const service = this.manager.documents(params.connectionId);
-        if (service.writes(params.query)) {
-          const confirmed = await this.confirm(
-            'Run this pipeline?',
-            'It writes its result to a collection and can replace what is there.',
-            'Run',
-          );
-          if (!confirmed) return { rows: [], more: false, durationMs: 0, editable: false };
-        }
-        return service.find(params);
-      }
-      case DB_METHODS.documentRead: {
-        const params = p as unknown as DocumentKeyParams;
-        return this.manager.documents(params.connectionId).read(params);
-      }
-      case DB_METHODS.documentCount: {
-        const params = p as unknown as DocumentFindParams;
-        return { count: await this.manager.documents(params.connectionId).count(params) };
-      }
-      case DB_METHODS.documentSave: {
-        const params = p as unknown as DocumentSaveParams;
-        return this.manager.documents(params.connectionId).save(params);
-      }
-      case DB_METHODS.documentDelete: {
-        const params = p as unknown as DocumentDeleteParams;
-        const confirmed = await this.confirm(
-          'Delete this document?',
-          `${params.id}\n\nIt is removed from ${params.namespace}.${params.collection} and cannot be restored.`,
-          'Delete',
-        );
-        if (!confirmed) return { ok: false };
-        await this.manager.documents(params.connectionId).delete(params);
-        return { ok: true };
-      }
-      case DB_METHODS.documentIndexes: {
-        const params = p as unknown as DocumentParams;
-        return this.manager.documents(params.connectionId).indexes(params);
-      }
       case DB_METHODS.pickFile: {
         const [file] =
           (await vscode.window.showOpenDialog({
@@ -489,7 +441,7 @@ export class DbPanel {
         content = toCsv(params.columns, params.rows);
         break;
       case 'sql':
-        content = insertStatements(params.columns, params.rows, params.table, params.dialect);
+        content = insertStatements(params.columns, params.rows, params.table);
         break;
       default:
         content = toJson(params.columns, params.rows);
@@ -530,28 +482,11 @@ function connectionTargetChanged(before: ConnectionProfile, after: ConnectionPro
     database,
     redisDatabase,
     user,
-    authDatabase,
-    srv,
-    options,
     ssl,
     sslCaPath,
     readOnly,
   }: ConnectionProfile) =>
-    JSON.stringify([
-      kind,
-      host,
-      port,
-      file,
-      database,
-      redisDatabase,
-      user,
-      authDatabase,
-      srv,
-      options,
-      ssl,
-      sslCaPath,
-      readOnly,
-    ]);
+    JSON.stringify([kind, host, port, file, database, redisDatabase, user, ssl, sslCaPath, readOnly]);
   return target(before) !== target(after);
 }
 

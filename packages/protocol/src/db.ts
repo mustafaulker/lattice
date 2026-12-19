@@ -1,5 +1,4 @@
 import type { DbKind } from './kinds';
-import type { SqlDialect } from './sql';
 import type { UiConfig } from './ui';
 
 export type PgSslMode = 'disable' | 'prefer' | 'require' | 'verify-full';
@@ -22,7 +21,7 @@ export interface ConnectionProfile {
   scope?: ConnectionScope;
   /** Sidebar glyph; unset falls back to the database kind's icon. */
   icon?: ConnectionGroupIcon;
-  /** Empty for a database that is a file. MongoDB takes several, separated by commas. */
+  /** Empty for a database that is a file. */
   host: string;
   port: number;
   /** Path of a SQLite database. */
@@ -31,12 +30,6 @@ export interface ConnectionProfile {
   /** Redis logical database index (0-15 by default). */
   redisDatabase?: number;
   user?: string;
-  /** MongoDB: the database that holds the user, usually `admin`. */
-  authDatabase?: string;
-  /** MongoDB: look the servers up in DNS, as `mongodb+srv://` addresses do. */
-  srv?: boolean;
-  /** MongoDB: more settings in URL form, such as `replicaSet=rs0&readPreference=secondary`. */
-  options?: string;
   ssl?: PgSslMode;
   sslCaPath?: string;
   readOnly?: boolean;
@@ -165,7 +158,6 @@ export interface ConnectParams {
 export interface ConnectResult {
   state: ConnectionState;
   catalog?: DbCatalog;
-  documents?: DocumentCatalog;
   redisDatabases?: RedisDatabaseInfo[];
 }
 
@@ -200,14 +192,6 @@ export type SavedTab = { id: string; title: string; connectionId: string } & (
       draft: { text: string; original: string } | null;
     }
   | { kind: 'redis-console'; db: number; command: string }
-  | {
-      kind: 'documents';
-      namespace: string;
-      collection: string;
-      query: DocumentQuery;
-      /** Unsaved text by document id; a new document has an id that starts with `draft:`. */
-      drafts: Record<string, DocumentDraft>;
-    }
 );
 
 export interface DbSession {
@@ -227,7 +211,6 @@ export interface ExportParams {
   format: 'csv' | 'json' | 'sql';
   /** Schema and table the rows come from, for INSERT statements. */
   table?: string[];
-  dialect?: SqlDialect;
   columns: QueryColumn[];
   rows: (string | null)[][];
 }
@@ -615,99 +598,4 @@ export interface RedisSearchAllResult {
   /** True when the hit or time budget stopped the scan early. */
   truncated: boolean;
   durationMs: number;
-}
-
-/** Collections of a document database, grouped by database (MongoDB) or bucket and scope (Couchbase). */
-export interface DocumentCatalog {
-  serverVersion: string;
-  namespaces: DocumentNamespace[];
-}
-
-export interface DocumentNamespace {
-  name: string;
-  collections: DocumentCollection[];
-}
-
-export interface DocumentCollection {
-  name: string;
-  kind: 'collection' | 'view';
-  /** Estimated number of documents, when the server knows it without a scan. */
-  count?: number;
-}
-
-/** What a collection view shows. Empty texts mean no filter and the natural order. */
-export interface DocumentQuery {
-  mode: 'find' | 'aggregate';
-  /** MongoDB: a query object, or a pipeline in `aggregate` mode. Couchbase: a WHERE condition. */
-  filter: string;
-  /** MongoDB: a sort object. Couchbase: an ORDER BY list. */
-  sort: string;
-}
-
-/** Text being edited, with the text it started from; `original` is unset for a new document. */
-export interface DocumentDraft {
-  text: string;
-  original?: string;
-  version?: string;
-}
-
-export interface DocumentParams {
-  connectionId: string;
-  namespace: string;
-  collection: string;
-}
-
-export interface DocumentFindParams extends DocumentParams {
-  query: DocumentQuery;
-  limit: number;
-  skip: number;
-}
-
-export interface DocumentRow {
-  /** Identifies the document in later requests; unset in an aggregation, whose rows are not stored. */
-  id?: string;
-  /** Short form of the id for the list. */
-  label: string;
-  /** Pretty-printed JSON. It must describe every value exactly, so that saving changes nothing else. */
-  text: string;
-  /** Server version of the document, where one exists; a save is refused when it has moved on. */
-  version?: string;
-  /** Only the start of a large document; read it as a whole before editing. */
-  truncated?: boolean;
-}
-
-export interface DocumentFindResult {
-  rows: DocumentRow[];
-  more: boolean;
-  durationMs: number;
-  editable: boolean;
-}
-
-export interface DocumentKeyParams extends DocumentParams {
-  id: string;
-}
-
-export interface DocumentSaveParams extends DocumentParams {
-  /** Unset for a new document; Couchbase takes its key from here even then. */
-  id?: string;
-  isNew?: boolean;
-  text: string;
-  /** What the user started from. The save is refused when the stored document differs by now. */
-  original?: string;
-  version?: string;
-}
-
-export interface DocumentDeleteParams extends DocumentKeyParams {
-  original: string;
-  version?: string;
-}
-
-export interface DocumentCountResult {
-  count: number;
-}
-
-export interface DocumentIndex {
-  name: string;
-  /** Definition as text. */
-  definition: string;
 }

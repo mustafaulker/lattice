@@ -1,9 +1,9 @@
 import type { SqlDialect } from './sql';
 
-export type DbKind = 'postgres' | 'mysql' | 'sqlite' | 'redis' | 'mongodb' | 'couchbase';
+export type DbKind = 'postgres' | 'sqlite' | 'redis';
 
-/** Decides which views a connection gets: tables, keys or documents. */
-export type DbFamily = 'sql' | 'keys' | 'documents';
+/** Decides which views a connection gets: tables or keys. */
+export type DbFamily = 'sql' | 'keys';
 
 export interface DbKindInfo {
   label: string;
@@ -32,26 +32,8 @@ export const DB_KINDS: Record<DbKind, DbKindInfo> = {
     activity: true,
     schemes: ['postgres', 'postgresql'],
   },
-  mysql: {
-    label: 'MySQL / MariaDB',
-    family: 'sql',
-    dialect: 'mysql',
-    port: 3306,
-    user: 'root',
-    activity: true,
-    schemes: ['mysql', 'mariadb'],
-  },
   sqlite: { label: 'SQLite', family: 'sql', dialect: 'sqlite', schemes: ['sqlite', 'file'] },
   redis: { label: 'Redis', family: 'keys', port: 6379, schemes: ['redis', 'rediss'] },
-  mongodb: { label: 'MongoDB', family: 'documents', port: 27017, schemes: ['mongodb', 'mongodb+srv'] },
-  couchbase: {
-    label: 'Couchbase',
-    family: 'documents',
-    dialect: 'sqlpp',
-    port: 8091,
-    user: 'Administrator',
-    schemes: ['couchbase', 'couchbases'],
-  },
 };
 
 export const DB_KIND_LIST = Object.keys(DB_KINDS) as DbKind[];
