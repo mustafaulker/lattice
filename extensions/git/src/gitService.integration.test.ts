@@ -13,6 +13,7 @@ async function initRepo(): Promise<string> {
   await service.run(['init', '-q', '-b', 'main']);
   await service.run(['config', 'user.email', 'test@example.com']);
   await service.run(['config', 'user.name', 'Lattice Test']);
+  await service.run(['config', 'core.autocrlf', 'false']);
   const content = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join('\n') + '\n';
   await writeFile(join(dir, 'a.txt'), content);
   await writeFile(join(dir, 'keep.txt'), 'keep\n');
@@ -39,6 +40,7 @@ describe('GitService against a real repository', () => {
       await service.run(['init', '-q', '-b', 'main']);
       await service.run(['config', 'user.email', 'test@example.com']);
       await service.run(['config', 'user.name', 'Lattice Test']);
+      await service.run(['config', 'core.autocrlf', 'false']);
       await writeFile(join(dir, 'a.txt'), 'one\n');
       await service.run(['add', '-A']);
       await service.run(['commit', '-qm', 'first']);
