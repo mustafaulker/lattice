@@ -11,7 +11,9 @@ Both extensions are self-contained bundles: no runtime Node.js or `node_modules`
 
 ## Install
 
-Download the latest release from [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest). Each release attaches the archive `lattice-<version>.zip` (both VSIX files, `INSTALL.md` and `AGENT-INSTALL.md`), the individual VSIX files and `SHA256SUMS`.
+**Cursor:** open the Extensions view, search for **Lattice Git** or **Lattice Database** and choose **Install**. Cursor gets extensions from [Open VSX](https://open-vsx.org/namespace/lattice) and keeps them up to date.
+
+**VS Code, or a manual install:** download the latest release from [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest). Each release attaches the archive `lattice-<version>.zip` (both VSIX files, `INSTALL.md` and `AGENT-INSTALL.md`), the individual VSIX files and `SHA256SUMS`.
 
 ```bash
 cursor --install-extension lattice-git-0.21.0.vsix

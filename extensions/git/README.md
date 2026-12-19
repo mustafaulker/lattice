@@ -15,13 +15,9 @@ A focused Git tool window for VS Code and Cursor: commit graph, staging, diffs, 
 
 ## Install
 
-Install the extension from the release archive:
+In Cursor, open the Extensions view, search for **Lattice Git** and choose **Install**. Then run **Lattice Git: Open Git Tool Window** from the Command Palette (`⌘⌥G` on macOS, `Ctrl+Alt+G` elsewhere).
 
-```bash
-cursor --install-extension lattice-git-0.21.0.vsix
-```
-
-Use `code --install-extension` for VS Code. Reload the window, then run **Lattice Git: Open Git Tool Window** from the Command Palette (`⌘⌥G` on macOS, `Ctrl+Alt+G` elsewhere).
+In VS Code, download `lattice-git-0.21.0.vsix` from [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest) and choose **... → Install from VSIX...** in the Extensions view. The same file works in Cursor.
 
 ## Notes
 
@@ -31,13 +27,7 @@ Use `code --install-extension` for VS Code. Reload the window, then run **Lattic
 
 ## Update
 
-Install the new VSIX over the existing version and reload the window; profiles and settings are preserved:
-
-```bash
-cursor --install-extension lattice-git-0.21.0.vsix --force
-```
-
-VS Code uses `code --install-extension`. Sideloaded extensions do not update automatically.
+Installed from the Extensions view, the extension updates automatically. Installing a VSIX turns that off: install each new VSIX over the existing version, or in Cursor turn on **Auto Update** on the extension's page. Settings are preserved.
 
 ## Settings
 
@@ -50,4 +40,4 @@ Settings live under **Lattice Git**. Appearance uses `lattice.git.ui.density`, `
 
 The Fetch menu updates the auto fetch settings directly, writing to the scope that already overrides them or to user settings. Defaults follow the editor theme and fonts.
 
-Release notes live in [CHANGELOG.md](https://github.com/mustafaulker/lattice/blob/main/extensions/git/CHANGELOG.md).
+Release notes live in [CHANGELOG.md](https://github.com/mustafaulker/lattice/blob/main/extensions/git/CHANGELOG.md). Licenses of the bundled libraries ship with the extension in `THIRD_PARTY_NOTICES.txt`.

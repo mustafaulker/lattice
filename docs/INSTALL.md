@@ -10,7 +10,11 @@ Requirements:
 
 No Node.js runtime is required; both extensions are self-contained bundles.
 
-## Install
+## Install from the Extensions view (Cursor)
+
+Open the Extensions view, search for **Lattice Git** or **Lattice Database** and choose **Install**. Cursor gets extensions from [Open VSX](https://open-vsx.org/namespace/lattice) and updates them automatically. A new version can take a while to appear there; the VSIX files below are available as soon as a version is released.
+
+## Install from VSIX
 
 Download `lattice-<version>.zip` or the individual VSIX files from [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest), verify them against `SHA256SUMS`, then install both VSIX files:
 
@@ -51,7 +55,7 @@ cursor --uninstall-extension lattice.lattice-git
 cursor --uninstall-extension lattice.lattice-db
 ```
 
-Sideloaded extensions do not update automatically; install the new VSIX and reload the window.
+Extensions installed from the Extensions view update automatically. Installing a VSIX turns that off: install the new VSIX and reload the window, or in Cursor turn on **Auto Update** on the extension's page.
 
 ## Settings
 

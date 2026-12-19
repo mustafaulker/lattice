@@ -2,6 +2,7 @@ node_modules/
 dist/
 coverage/
 *.vsix
+THIRD_PARTY_NOTICES.txt
 .DS_Store
 .vite/
 *.log
