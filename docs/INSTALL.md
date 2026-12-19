@@ -1,6 +1,9 @@
 # Installing Lattice
 
-Requires VS Code 1.96 or newer, or a compatible editor. Lattice Git also needs `git` on the `PATH`.
+Requires VS Code 1.96 or newer, or a compatible editor. Windows, macOS and Linux are supported, including WSL and remote hosts.
+
+- **Lattice Git** needs Git 2.23 or newer on the `PATH`.
+- **Lattice Database** stores passwords in the system keychain. On Linux this needs a keyring such as GNOME Keyring or KWallet.
 
 Search for **Lattice Git** or **Lattice Database** in the Extensions view. Updates are automatic.
 
