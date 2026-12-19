@@ -258,7 +258,7 @@
   "dependencies": {
     "@lattice/protocol": "*",
     "@lattice/ui": "*",
-    "@tanstack/react-virtual": "^3.14.34",
+    "@tanstack/react-virtual": "^3.15.2",
     "prismjs": "^1.30.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
