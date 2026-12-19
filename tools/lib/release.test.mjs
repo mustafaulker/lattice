@@ -192,6 +192,19 @@ describe('insertChangelogSection', () => {
     expect(updated.endsWith('- Older change.\n')).toBe(true);
   });
 
+  it('releases the notes written under Unreleased instead of the commit titles', () => {
+    const updated = insertChangelogSection(
+      CHANGELOG.replace('## [Unreleased]', '## [Unreleased]\n\n### Added\n\n- Written by hand.'),
+      '0.21.0',
+      '2026-12-19',
+      { Fixed: ['From a commit.'] },
+    );
+    expect(updated).toContain(
+      '## [Unreleased]\n\n## [0.21.0] - 2026-12-19\n\n### Added\n\n- Written by hand.\n\n## [0.20.1]',
+    );
+    expect(updated).not.toContain('From a commit.');
+  });
+
   it('rejects duplicates, missing Unreleased, empty entries and bad dates', () => {
     expect(() => insertChangelogSection(CHANGELOG, '0.20.1', '2026-12-19', { Fixed: ['Again.'] })).toThrow(
       /already contains/,

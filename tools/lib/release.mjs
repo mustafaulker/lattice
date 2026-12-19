@@ -184,9 +184,13 @@ export function analyzeRelease({ currentVersion, commits, mode = 'auto', previou
   };
 }
 
-export function renderChangelogSection(version, date, entries) {
+function renderHeading(version, date) {
   if (!DATE_RE.test(date ?? '')) throw new Error(`Invalid changelog date: ${date}`);
-  const blocks = [`## [${version}] - ${date}`];
+  return `## [${version}] - ${date}`;
+}
+
+export function renderChangelogSection(version, date, entries) {
+  const blocks = [renderHeading(version, date)];
   for (const section of SECTION_ORDER) {
     const items = entries?.[section] ?? [];
     if (items.length === 0) continue;
@@ -204,9 +208,13 @@ export function insertChangelogSection(changelog, version, date, entries) {
   if (!heading) throw new Error('Changelog does not contain a "## [Unreleased]" section');
   const rest = changelog.slice(heading.index + heading[0].length);
   const nextHeading = /^## /m.exec(rest);
-  const insertIndex = heading.index + heading[0].length + (nextHeading ? nextHeading.index : rest.length);
-  const before = changelog.slice(0, insertIndex).trimEnd();
-  const after = changelog.slice(insertIndex).trim();
-  const section = renderChangelogSection(version, date, entries);
+  const end = nextHeading ? nextHeading.index : rest.length;
+  const before = changelog.slice(0, heading.index + heading[0].length).trimEnd();
+  const after = rest.slice(end).trim();
+  // Notes written by hand under Unreleased replace the entries made from commit titles.
+  const notes = rest.slice(0, end).trim();
+  const section = notes
+    ? `${renderHeading(version, date)}\n\n${notes}`
+    : renderChangelogSection(version, date, entries);
   return after ? `${before}\n\n${section}\n\n${after}\n` : `${before}\n\n${section}\n`;
 }
