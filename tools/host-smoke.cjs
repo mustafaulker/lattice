@@ -523,6 +523,15 @@ async function smokeDb() {
     }
     console.log('DB host smoke: both drivers load on demand');
 
+    if (Module.isBuiltin('node:sqlite')) {
+      const file = path.join(repo, 'smoke.db');
+      fs.writeFileSync(file, '');
+      const profile = { id: 'smoke-sqlite', kind: 'sqlite', name: 'sqlite', host: '', port: 0, file };
+      const tested = await rpc(panel, 9012, 'db/testConnection', { profile });
+      if (!tested?.ok) throw new Error(`The SQLite process did not start: ${tested?.message}`);
+      console.log('DB host smoke: SQLite process OK');
+    }
+
     const port = Number(process.env.DB_SMOKE_PORT);
     if (port) {
       const saved = await rpc(panel, 9003, 'db/saveConnection', {

@@ -12,13 +12,13 @@ const absoluteOut = resolve(process.cwd(), outfile);
 const outDir = dirname(absoluteOut);
 mkdirSync(outDir, { recursive: true });
 
-/** Modules behind a relative `import()`; each becomes its own file, read only when it is needed. */
+/** Modules behind a relative `import()` or `require.resolve()`; each becomes its own file, read only when it is needed. */
 const lazyModules = new Set();
 const lazyImports = {
   name: 'lazy-imports',
   setup(context) {
     context.onResolve({ filter: /^\.\.?\// }, ({ kind, path, resolveDir }) => {
-      if (kind !== 'dynamic-import') return undefined;
+      if (kind !== 'dynamic-import' && kind !== 'require-resolve') return undefined;
       lazyModules.add(resolve(resolveDir, `${path}.ts`));
       return { path: `./${basename(path)}.js`, external: true };
     });
