@@ -482,7 +482,7 @@ function report(summary: {
 function pgAdminPaths(): string[] {
   return [
     join(homedir(), '.pgadmin', 'pgadmin4.db'),
-    join(homedir(), 'Library', 'Application Support', 'pgAdmin', 'pgadmin4.db'),
+    join(appDataRoot(), 'pgAdmin', 'pgadmin4.db'),
     join(homedir(), '.config', 'pgadmin', 'pgadmin4.db'),
   ];
 }
@@ -496,7 +496,7 @@ function appDataRoot(): string {
     ? join(homedir(), 'Library', 'Application Support')
     : process.platform === 'win32'
       ? (process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'))
-      : join(homedir(), '.config');
+      : (process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'));
 }
 
 /** RESP.app writes to app data; the older Redis Desktop Manager to ~/.rdm. */
@@ -519,17 +519,19 @@ function redisInsightPaths(): string[] {
 
 function jetBrainsRoots(): string[] {
   const roots = (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath);
-  for (const name of [
+  const names = [
     'Documents/Workspace',
+    'DataGripProjects',
     'PycharmProjects',
     'IdeaProjects',
     'WebstormProjects',
     'Projects',
+    'workspace',
     'dev',
-  ]) {
-    roots.push(join(homedir(), name));
-  }
-  return roots;
+  ];
+  // Only Linux tells these apart by case.
+  if (process.platform === 'linux') names.push('projects');
+  return [...roots, ...names.map((name) => join(homedir(), name))];
 }
 
 function jetBrainsPaths(): string[] {
