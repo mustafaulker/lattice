@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useEscapeKey } from '../useEscapeKey';
 import { Icon, type IconName } from './Icon';
 
 export type MenuEntry =
@@ -121,22 +122,18 @@ export function ContextMenu({
     setSubStyle({ flip, shiftY: overflow > 0 ? -overflow : 0 });
   }, [openSub]);
 
+  useEscapeKey(true, () => onClose('escape'));
+
   useEffect(() => {
     const close = (event: Event) => {
-      if (event instanceof KeyboardEvent) {
-        if (event.key === 'Escape') onClose('escape');
-        return;
-      }
       if (ref.current && event.target instanceof Node && ref.current.contains(event.target)) return;
       onClose('pointer');
     };
     window.addEventListener('pointerdown', close, true);
-    window.addEventListener('keydown', close, true);
     const blur = () => onClose('blur');
     window.addEventListener('blur', blur);
     return () => {
       window.removeEventListener('pointerdown', close, true);
-      window.removeEventListener('keydown', close, true);
       window.removeEventListener('blur', blur);
     };
   }, [onClose]);

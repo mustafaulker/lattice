@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
 import { ContextMenu, type MenuEntry } from './ContextMenu';
 import { platformShortcut } from '../tooltip';
@@ -10,6 +10,8 @@ export interface TabItem {
   closable?: boolean;
   badge?: string;
   title?: string;
+  /** Holds work that is not saved; shown as a dot. */
+  dirty?: boolean;
 }
 
 export function Tabs({
@@ -24,7 +26,8 @@ export function Tabs({
   tabs: TabItem[];
   activeId: string | null;
   onSelect: (id: string) => void;
-  onClose?: (id: string) => void;
+  /** May ask the user first, so closing several tabs waits for each. */
+  onClose?: (id: string) => unknown;
   trailing?: ReactNode;
   showPlus?: boolean;
   onPlus?: () => void;
@@ -43,14 +46,32 @@ export function Tabs({
     else if (inner.right > outer.right) strip.scrollLeft += inner.right - outer.right + 8;
   }, [activeId]);
 
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget.querySelector('[role="tab"]:focus')) return;
+    const index = tabs.findIndex((tab) => tab.id === activeId);
+    const last = tabs.length - 1;
+    const target = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: last }[event.key];
+    if (event.key === 'Delete' && tabs[index]?.closable) {
+      event.preventDefault();
+      void onClose?.(tabs[index].id);
+    }
+    if (target === undefined) return;
+    event.preventDefault();
+    const next = tabs[(target + tabs.length) % tabs.length];
+    if (!next) return;
+    onSelect(next.id);
+    stripRef.current?.querySelectorAll<HTMLElement>('[role="tab"]')[tabs.indexOf(next)]?.focus();
+  };
+
   return (
-    <div className="lat-tabstrip" role="tablist" ref={stripRef}>
+    <div className="lat-tabstrip" role="tablist" ref={stripRef} onKeyDown={onKeyDown}>
       {tabs.map((tab) => (
         <div
           key={tab.id}
           role="tab"
+          tabIndex={tab.id === activeId ? 0 : -1}
           aria-selected={tab.id === activeId}
-          className={`lat-tab ${tab.id === activeId ? 'active' : ''}`}
+          className={`lat-tab ${tab.id === activeId ? 'active' : ''} ${tab.dirty ? 'dirty' : ''}`}
           title={tab.title}
           onClick={() => onSelect(tab.id)}
           onContextMenu={(event) => {
@@ -72,14 +93,7 @@ export function Tabs({
               aria-label="Close tab"
               title="Close tab"
               aria-keyshortcuts={platformShortcut('Mod+W')}
-              tabIndex={0}
               onClick={(event) => {
-                event.stopPropagation();
-                onClose?.(tab.id);
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter' && event.key !== ' ') return;
-                event.preventDefault();
                 event.stopPropagation();
                 onClose?.(tab.id);
               }}
@@ -110,15 +124,15 @@ export function Tabs({
 export function tabContextEntries(
   tabs: Array<{ id: string; closable?: boolean }>,
   id: string,
-  close: (id: string) => void,
+  close: (id: string) => unknown,
 ): MenuEntry[] {
   const target = tabs.find((tab) => tab.id === id);
   const index = tabs.findIndex((tab) => tab.id === id);
   const closable = tabs.filter((tab) => tab.closable);
   const others = closable.filter((tab) => tab.id !== id);
   const toTheRight = tabs.slice(index + 1).filter((tab) => tab.closable);
-  const closeAll = (targets: Array<{ id: string }>) => {
-    for (const tab of targets) close(tab.id);
+  const closeAll = async (targets: Array<{ id: string }>) => {
+    for (const tab of targets) await close(tab.id);
   };
 
   return [
@@ -132,19 +146,19 @@ export function tabContextEntries(
       label: 'Close Others',
       icon: 'close',
       disabled: others.length === 0,
-      onSelect: () => closeAll(others),
+      onSelect: () => void closeAll(others),
     },
     {
       label: 'Close to the Right',
       icon: 'chevron-right',
       disabled: toTheRight.length === 0,
-      onSelect: () => closeAll(toTheRight),
+      onSelect: () => void closeAll(toTheRight),
     },
     {
       label: 'Close All',
       icon: 'close',
       disabled: closable.length === 0,
-      onSelect: () => closeAll(closable),
+      onSelect: () => void closeAll(closable),
     },
   ];
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState, type MouseEvent } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Icon, type IconName } from './Icon';
 
 export interface TreeNode {
@@ -31,12 +31,14 @@ export function Tree({
   nodes: TreeNode[];
   selectedId?: string | null;
   onSelect?: (node: TreeNode) => void;
+  /** Also runs for Enter on the selected row. */
   onDoubleClick?: (node: TreeNode) => void;
   onContextMenu?: (node: TreeNode, event: MouseEvent) => void;
   defaultExpanded?: string[];
   emptyLabel?: string;
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(defaultExpanded));
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const rows = useMemo(() => {
     const out: FlatRow[] = [];
@@ -61,19 +63,56 @@ export function Tree({
     });
   };
 
+  // One row is in the tab order; the arrow keys move between them.
+  const current = Math.max(
+    0,
+    rows.findIndex((row) => row.node.id === selectedId),
+  );
+
+  const focusRow = (index: number) => {
+    const row = rows[index];
+    if (!row) return;
+    onSelect?.(row.node);
+    rootRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]')[index]?.focus();
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    const row = rows[current];
+    if (!row) return;
+    const isOpen = expanded.has(row.node.id);
+    let parent = current - 1;
+    while (parent >= 0 && rows[parent]!.depth >= row.depth) parent--;
+    const actions: Record<string, () => void> = {
+      ArrowDown: () => focusRow(current + 1),
+      ArrowUp: () => focusRow(current - 1),
+      Home: () => focusRow(0),
+      End: () => focusRow(rows.length - 1),
+      ArrowRight: () => (row.hasChildren && !isOpen ? toggle(row.node) : focusRow(current + 1)),
+      ArrowLeft: () => (row.hasChildren && isOpen ? toggle(row.node) : focusRow(parent)),
+      Enter: () => (row.hasChildren ? toggle(row.node) : onDoubleClick?.(row.node)),
+      ' ': () => toggle(row.node),
+    };
+    const action = actions[event.key];
+    if (!action || event.ctrlKey || event.metaKey || event.altKey) return;
+    event.preventDefault();
+    action();
+  };
+
   if (nodes.length === 0) {
     return <div className="lat-empty">{emptyLabel}</div>;
   }
 
   return (
-    <div className="lat-tree" role="tree">
-      {rows.map(({ node, depth, hasChildren }) => {
+    <div className="lat-tree" role="tree" ref={rootRef} onKeyDown={onKeyDown}>
+      {rows.map(({ node, depth, hasChildren }, index) => {
         const isExpanded = expanded.has(node.id);
         const selected = node.id === selectedId;
         return (
           <div
             key={node.id}
             role="treeitem"
+            tabIndex={index === current ? 0 : -1}
+            aria-level={depth + 1}
             aria-selected={selected}
             aria-expanded={hasChildren ? isExpanded : undefined}
             className={`lat-tree-row ${selected ? 'selected' : ''}`}

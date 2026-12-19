@@ -1,22 +1,31 @@
 import { useEffect, useRef } from 'react';
 
-/**
- * Calls `onEscape` while Escape is pressed and `active` is true.
- *
- * Dialog, tooltip and popover convention: the panel that is open dismisses
- * itself on Escape. The listener mounts once per active spell, so a panel that
- * re-renders while open does not re-subscribe.
- */
+type Layer = { current: () => void };
+
+/** Open layers, oldest first. One key press closes only the last one. */
+const layers: Layer[] = [];
+
+function onKey(event: KeyboardEvent): void {
+  // A field inside the layer, such as an inline editor, may have used the key already.
+  if (event.key !== 'Escape' || event.defaultPrevented) return;
+  const top = layers.at(-1);
+  if (!top) return;
+  event.preventDefault();
+  top.current();
+}
+
+/** Calls `onEscape` for Escape while `active` is true and no newer layer is open. */
 export function useEscapeKey(active: boolean, onEscape: () => void): void {
-  const latest = useRef(onEscape);
-  latest.current = onEscape;
+  const layer = useRef(onEscape);
+  layer.current = onEscape;
 
   useEffect(() => {
     if (!active) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') latest.current();
+    if (layers.length === 0) window.addEventListener('keydown', onKey);
+    layers.push(layer);
+    return () => {
+      layers.splice(layers.indexOf(layer), 1);
+      if (layers.length === 0) window.removeEventListener('keydown', onKey);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
   }, [active]);
 }

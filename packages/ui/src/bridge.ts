@@ -23,7 +23,6 @@ function getApi(): VsCodeApi | null {
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
 }
 
 export class Bridge {
@@ -45,7 +44,6 @@ export class Bridge {
     const pending = this.pending.get(message.id);
     if (!pending) return;
     this.pending.delete(message.id);
-    clearTimeout(pending.timer);
     if ('error' in message) {
       const error = new Error(message.error.message) as Error & { detail?: string; code?: string };
       error.detail = message.error.detail;
@@ -65,7 +63,11 @@ export class Bridge {
     return () => this.listeners.delete(listener);
   }
 
-  request<T>(method: string, params?: unknown, timeoutMs = 120_000): Promise<T> {
+  /**
+   * Waits as long as the host needs. A query, a push or an open question can take minutes, and
+   * giving up here would report a failure while the work still goes on.
+   */
+  request<T>(method: string, params?: unknown): Promise<T> {
     const vscode = getApi();
     if (!vscode) {
       return Promise.reject(
@@ -75,15 +77,7 @@ export class Bridge {
     const id = this.nextId++;
     const message: ToHost = { kind: 'request', id, method, params };
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`Request timed out: ${method}`));
-      }, timeoutMs);
-      this.pending.set(id, {
-        resolve: (value) => resolve(value as T),
-        reject,
-        timer,
-      });
+      this.pending.set(id, { resolve: (value) => resolve(value as T), reject });
       vscode.postMessage(message);
     });
   }

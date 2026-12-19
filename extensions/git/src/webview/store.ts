@@ -868,7 +868,7 @@ export const useGit = create<GitUiState>((set, get) => ({
   async runAction(method, params, success) {
     set({ busy: method });
     try {
-      const result = await bridge.request<GitActionResult>(method, params, 180_000);
+      const result = await bridge.request<GitActionResult>(method, params);
       if (!result.ok) {
         if (result.message !== 'Cancelled.') {
           get().toast('error', result.message ?? 'Git command failed.', result.stderr);
@@ -1285,7 +1285,7 @@ export const useGit = create<GitUiState>((set, get) => ({
   async applyPatch() {
     set({ busy: GIT_METHODS.applyPatch });
     try {
-      const result = await bridge.request<GitApplyPatchResult>(GIT_METHODS.applyPatch, {}, 180_000);
+      const result = await bridge.request<GitApplyPatchResult>(GIT_METHODS.applyPatch);
       if (result.cancelled) return;
       if (!result.ok) {
         if (result.message !== 'Cancelled.') {

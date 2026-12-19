@@ -530,6 +530,23 @@ textarea {
   opacity: 1;
 }
 
+/* Unsaved work: a dot in place of the close button, until the pointer needs the button. */
+.lat-tab.dirty:not(:hover, :focus-within) .x {
+  opacity: 1;
+}
+
+.lat-tab.dirty:not(:hover, :focus-within) .x .lat-icon {
+  display: none;
+}
+
+.lat-tab.dirty:not(:hover, :focus-within) .x::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lat-yellow);
+  content: '';
+}
+
 .lat-tab .x:hover {
   background: var(--lat-bg-hover-strong);
   color: var(--lat-fg);
