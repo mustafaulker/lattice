@@ -1,6 +1,8 @@
 import type * as vscode from 'vscode';
 import {
+  DB_KINDS,
   GROUP_COLORS,
+  isDbKind,
   type ConnectionGroup,
   type ConnectionGroupIcon,
   type ConnectionProfile,
@@ -333,27 +335,38 @@ function isDescendant(groups: ConnectionGroup[], candidate: string, ancestor: st
 }
 
 function validateProfile(profile: ConnectionProfile): ConnectionProfile {
-  if (profile.kind !== 'postgres' && profile.kind !== 'redis') throw new Error('Unsupported database kind.');
-  const name = profile.name.trim();
-  const host = profile.host.trim();
-  if (!name) throw new Error('Connection name is required.');
-  if (!host) throw new Error('Host is required.');
-  const port = Number(profile.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65_535)
-    throw new Error('Port must be between 1 and 65535.');
+  if (!isDbKind(profile.kind)) throw new Error('Unsupported database kind.');
+  const text = (value?: string): string | undefined => value?.trim() || undefined;
+  const { label, port: defaultPort } = DB_KINDS[profile.kind];
+  const name = text(profile.name);
+  const host = text(profile.host) ?? '';
+  const file = text(profile.file);
+  const port = defaultPort === undefined ? 0 : Number(profile.port);
+  if (!name) throw new Error('Enter a name.');
+  if (defaultPort === undefined) {
+    if (!file) throw new Error(`Choose the ${label} file.`);
+  } else {
+    if (!host) throw new Error('Enter a host.');
+    if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+      throw new Error('Enter a port between 1 and 65535.');
+    }
+  }
+  if (profile.kind === 'postgres' && !text(profile.user)) throw new Error('Enter a user.');
+  const timeout = profile.connectTimeoutMs;
   return {
     ...profile,
     name,
     host,
     port,
-    database: profile.database?.trim() || undefined,
-    user: profile.user?.trim() || undefined,
-    group: profile.group?.trim() || undefined,
+    file,
+    database: text(profile.database),
+    user: text(profile.user),
+    authDatabase: text(profile.authDatabase),
+    options: text(profile.options),
+    sslCaPath: text(profile.sslCaPath),
+    group: text(profile.group),
     ssl: profile.ssl ?? 'disable',
-    connectTimeoutMs:
-      Number.isFinite(profile.connectTimeoutMs) && (profile.connectTimeoutMs ?? 0) > 0
-        ? profile.connectTimeoutMs
-        : undefined,
+    connectTimeoutMs: timeout && Number.isFinite(timeout) && timeout > 0 ? timeout : undefined,
     redisDatabase: profile.kind === 'redis' ? Math.max(0, Number(profile.redisDatabase ?? 0)) : undefined,
   };
 }

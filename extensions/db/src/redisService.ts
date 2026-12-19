@@ -13,6 +13,7 @@ import type {
   RedisValue,
   RedisValueData,
 } from '@lattice/protocol';
+import type { DbService } from './services';
 
 const MAX_STRING = 100_000;
 const MAX_COLLECTION = 1000;
@@ -55,7 +56,7 @@ interface ConsoleClient {
   multi?: { db?: number };
 }
 
-export class RedisService {
+export class RedisService implements DbService {
   /** One connection per open database, so every request names the database it is meant for. */
   private readonly clients = new Map<number, Promise<RedisClientType>>();
   private console?: ConsoleClient;
@@ -125,8 +126,9 @@ export class RedisService {
     return pending;
   }
 
-  async version(): Promise<string | undefined> {
-    return /redis_version:([^\r\n]+)/.exec(await (await this.database()).info('server'))?.[1];
+  async version(): Promise<string> {
+    const info = await (await this.database()).info('server').catch(() => '');
+    return `Redis ${/redis_version:([^\r\n]+)/.exec(info)?.[1] ?? ''}`.trim();
   }
 
   private databasesCache?: { at: number; value: RedisDatabaseInfo[] };

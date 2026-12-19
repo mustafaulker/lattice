@@ -12,7 +12,7 @@ describe('insertStatements', () => {
         [null, "O'Brien"],
         ['42', 'x'],
       ],
-      'public.customers',
+      ['public', 'customers'],
     );
     expect(sql).toBe(
       'INSERT INTO "public"."customers" ("id", "na""me") VALUES (NULL, \'O\'\'Brien\');\n' +

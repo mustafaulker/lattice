@@ -32,6 +32,7 @@ import {
   splitSqlStatements,
   stripLeadingComments,
 } from '@lattice/protocol';
+import { MESSAGES, ScriptError, withinTime, type SqlService } from './services';
 
 const RAW_TYPES = {
   getTypeParser(oid: number) {
@@ -118,24 +119,7 @@ const TRANSACTION_CONTROL =
 const SESSION_STATE =
   /^(?:set|prepare|listen|load|declare|discard|create\s+(?:or\s+replace\s+)?(?:(?:local|global)\s+)?temp)|\bset_config\s*\(|\bpg_(?:try_)?advisory_lock|\binto\s+temp/i;
 
-/** A script that stopped half way; the results before the failure are real and belong on screen. */
-class ScriptError extends Error {
-  readonly detail?: string;
-  readonly hint?: string;
-
-  constructor(
-    cause: unknown,
-    readonly results: QueryResult[],
-    total: number,
-  ) {
-    const { message, detail, hint } = cause as { message?: string; detail?: string; hint?: string };
-    super(`Statement ${results.length + 1} of ${total} failed: ${message ?? String(cause)}`, { cause });
-    this.detail = detail;
-    this.hint = hint;
-  }
-}
-
-export class PgService {
+export class PgService implements SqlService {
   pool: Pool;
   private ssl: ClientConfig['ssl'];
   private readonly openResults = new Map<string, OpenResult>();
@@ -193,6 +177,11 @@ export class PgService {
 
   private async ping(): Promise<void> {
     await this.pool.query('select 1');
+  }
+
+  async version(): Promise<string> {
+    const result = await this.pool.query<{ version: string }>('select version() as version');
+    return /^\S+ \S+/.exec(result.rows[0]?.version ?? '')?.[0] ?? 'PostgreSQL';
   }
 
   async catalog(): Promise<DbCatalog> {
@@ -350,22 +339,18 @@ export class PgService {
 
   async execute(params: ExecuteParams): Promise<QueryResponse> {
     const statements = splitSqlStatements(params.sql).map((statement) => statement.text);
-    if (statements.length === 0) throw new Error('There is no statement to execute.');
+    if (statements.length === 0) throw new Error(MESSAGES.noStatement);
     const { readOnly } = this.profile;
     if (readOnly && statements.some((text) => TRANSACTION_CONTROL.test(stripLeadingComments(text)))) {
-      throw new Error('This connection is read-only, so transactions cannot be started or ended here.');
+      throw new Error(MESSAGES.readOnlyTransaction);
     }
     const session = this.session(params.sessionId);
-    if (session.busy) throw new Error('A query is already running in this console.');
+    if (session.busy) throw new Error(MESSAGES.busy);
     if (session.lost) {
       const { lost } = session;
       session.lost = undefined;
       // Running on would work on other data than the user expects, so stop once and say so.
-      throw new Error(
-        lost === 'transaction'
-          ? 'The connection was lost and the open transaction was rolled back. Nothing was run; run it again to continue.'
-          : 'The connection was lost, and with it the session settings and temporary tables. Nothing was run; run it again to continue.',
-      );
+      throw new Error(lost === 'transaction' ? MESSAGES.lostTransaction : MESSAGES.lostSettings);
     }
 
     session.busy = true;
@@ -390,7 +375,7 @@ export class PgService {
       }
       const maxRows = params.maxRows ?? 500;
       for (const text of statements) {
-        if (session.closed || session.cancelled) throw new Error('The run was cancelled.');
+        if (session.closed || session.cancelled) throw new Error(MESSAGES.cancelled);
         const last = results.length === statements.length - 1;
         const result = returnsRows(text)
           ? await this.readPage(session, client, text, maxRows, last)
@@ -476,7 +461,7 @@ export class PgService {
 
   async fetchMore(params: FetchMoreParams): Promise<QueryResult> {
     const open = this.openResults.get(params.resultId);
-    if (!open) throw new Error('This result set is no longer open. Run the query again.');
+    if (!open) throw new Error(MESSAGES.resultClosed);
     const count = params.rows ?? 500;
     const started = Date.now();
     this.expireWhenIdle(params.resultId, open);
@@ -550,10 +535,10 @@ export class PgService {
 
   private async endTransaction(sessionId: string, command: 'COMMIT' | 'ROLLBACK'): Promise<PgQueryResult> {
     const session = this.sessions.get(sessionId);
-    if (session?.busy) throw new Error('A query is still running in this console.');
+    if (session?.busy) throw new Error(MESSAGES.stillRunning);
     const client = session?.client;
     if (!session || !client || !this.inTransaction(client)) {
-      if (session?.lost !== 'transaction') throw new Error('No transaction is open in this console.');
+      if (session?.lost !== 'transaction') throw new Error(MESSAGES.noTransaction);
       session.lost = undefined;
       throw new Error('The connection was lost, so PostgreSQL rolled the transaction back.');
     }
@@ -930,7 +915,7 @@ export class PgService {
   }
 
   async submitEdits(params: EditRequest): Promise<EditResult> {
-    if (this.profile.readOnly) throw new Error('This connection is read-only.');
+    if (this.profile.readOnly) throw new Error(MESSAGES.readOnly);
     const meta = await this.tableMetaCached(params.schema, params.table);
     if (meta.pkColumns.length === 0)
       throw new Error('This table has no primary key, so rows cannot be edited safely.');
@@ -945,18 +930,14 @@ export class PgService {
       for (const statement of statements) {
         const result = await client.query(statement.sql, statement.params);
         if (!result.rowCount && /^insert/i.test(statement.sql)) {
-          throw new Error(
-            'The database did not insert a row, perhaps because of a trigger. Nothing was saved.',
-          );
+          throw new Error(MESSAGES.notInserted);
         }
         if (!result.rowCount) {
-          throw new Error(
-            'A row was changed or deleted after it was loaded. Nothing was saved; reload the table to see its current values.',
-          );
+          throw new Error(MESSAGES.rowChanged);
         }
         // A parent table reaches rows of its children, where its primary key is not unique.
         if (result.rowCount > 1) {
-          throw new Error('The primary key matches more than one row. Nothing was saved.');
+          throw new Error(MESSAGES.severalRows);
         }
         if (/^update/i.test(statement.sql)) updated += result.rowCount ?? 0;
         else if (/^insert/i.test(statement.sql)) inserted += result.rowCount ?? 0;
@@ -1247,7 +1228,7 @@ export class PgService {
         }
         const paramsList = columns.map((column) => values[column] ?? null);
         statements.push({
-          sql: `insert into ${meta.qualified} (${columns.map(quoteIdent).join(', ')}) values (${columns.map((_, index) => `$${index + 1}`).join(', ')})`,
+          sql: `insert into ${meta.qualified} (${columns.map((name) => quoteIdent(name)).join(', ')}) values (${columns.map((_, index) => `$${index + 1}`).join(', ')})`,
           params: paramsList,
         });
       } else if (edit.kind === 'delete') {
@@ -1335,14 +1316,6 @@ function isConnectionLost(error: unknown): boolean {
     /^(?:08...|57P0[1-5]|ECONNRESET|EPIPE|ETIMEDOUT)$/.test(code ?? '') ||
     /connection (?:terminated|error|ended)|not queryable/i.test(message ?? '')
   );
-}
-
-/** Waits for the work, but not longer than the given time; failures count as done. */
-async function withinTime(work: Promise<unknown>, ms: number): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
-  await Promise.race([work.catch(() => undefined), timeout]);
-  clearTimeout(timer);
 }
 
 /** Column rows grouped by qualified table name, keeping the first `limit` columns. */

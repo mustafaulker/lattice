@@ -7,6 +7,11 @@ import type {
   ConnectionProfile,
   DbConfig,
   DbActivityParams,
+  DocumentDeleteParams,
+  DocumentFindParams,
+  DocumentKeyParams,
+  DocumentParams,
+  DocumentSaveParams,
   DbInitPayload,
   DbSearchParams,
   SaveGroupParams,
@@ -28,7 +33,7 @@ import type {
   ToWebview,
   UiConfig,
 } from '@lattice/protocol';
-import { DB_METHODS, insertStatements, normalizeUiConfig } from '@lattice/protocol';
+import { DB_KINDS, DB_METHODS, insertStatements, normalizeUiConfig } from '@lattice/protocol';
 import { ConnectionStore } from './connectionStore';
 import { DbManager } from './dbManager';
 import { getWebviewHtml } from './webviewAssets';
@@ -187,10 +192,12 @@ export class DbPanel {
         if (reconnect) await this.manager.disconnect(id);
         const state = await this.manager.connect(id);
         const profile = this.store.get(state.id);
+        const family = profile && DB_KINDS[profile.kind].family;
         return {
           state,
-          catalog: profile?.kind === 'postgres' ? await this.manager.catalog(state.id) : undefined,
-          redisDatabases: profile?.kind === 'redis' ? await this.manager.redisDatabases(state.id) : undefined,
+          catalog: family === 'sql' ? await this.manager.catalog(id) : undefined,
+          documents: family === 'documents' ? await this.manager.documents(id).documents() : undefined,
+          redisDatabases: family === 'keys' ? await this.manager.redisDatabases(id) : undefined,
         } satisfies ConnectResult;
       }
       case DB_METHODS.disconnect:
@@ -380,6 +387,57 @@ export class DbPanel {
         await this.manager.redisSave(params);
         return { ok: true };
       }
+      case DB_METHODS.documentCatalog:
+        return this.manager.documents(String(p.connectionId)).documents();
+      case DB_METHODS.documentFind: {
+        const params = p as unknown as DocumentFindParams;
+        const service = this.manager.documents(params.connectionId);
+        if (service.writes(params.query)) {
+          const confirmed = await this.confirm(
+            'Run this pipeline?',
+            'It writes its result to a collection and can replace what is there.',
+            'Run',
+          );
+          if (!confirmed) return { rows: [], more: false, durationMs: 0, editable: false };
+        }
+        return service.find(params);
+      }
+      case DB_METHODS.documentRead: {
+        const params = p as unknown as DocumentKeyParams;
+        return this.manager.documents(params.connectionId).read(params);
+      }
+      case DB_METHODS.documentCount: {
+        const params = p as unknown as DocumentFindParams;
+        return { count: await this.manager.documents(params.connectionId).count(params) };
+      }
+      case DB_METHODS.documentSave: {
+        const params = p as unknown as DocumentSaveParams;
+        return this.manager.documents(params.connectionId).save(params);
+      }
+      case DB_METHODS.documentDelete: {
+        const params = p as unknown as DocumentDeleteParams;
+        const confirmed = await this.confirm(
+          'Delete this document?',
+          `${params.id}\n\nIt is removed from ${params.namespace}.${params.collection} and cannot be restored.`,
+          'Delete',
+        );
+        if (!confirmed) return { ok: false };
+        await this.manager.documents(params.connectionId).delete(params);
+        return { ok: true };
+      }
+      case DB_METHODS.documentIndexes: {
+        const params = p as unknown as DocumentParams;
+        return this.manager.documents(params.connectionId).indexes(params);
+      }
+      case DB_METHODS.pickFile: {
+        const [file] =
+          (await vscode.window.showOpenDialog({
+            title: String(p.title ?? 'Choose a file'),
+            canSelectMany: false,
+            filters: p.filters as Record<string, string[]> | undefined,
+          })) ?? [];
+        return file?.fsPath ?? null;
+      }
       case DB_METHODS.copy:
         await vscode.env.clipboard.writeText(String(p.text ?? ''));
         return { ok: true };
@@ -431,7 +489,7 @@ export class DbPanel {
         content = toCsv(params.columns, params.rows);
         break;
       case 'sql':
-        content = insertStatements(params.columns, params.rows, params.table);
+        content = insertStatements(params.columns, params.rows, params.table, params.dialect);
         break;
       default:
         content = toJson(params.columns, params.rows);
@@ -464,17 +522,37 @@ export function readConfig(): DbConfig {
 
 /** Fields that decide where the connection points; a change needs a new pool. */
 function connectionTargetChanged(before: ConnectionProfile, after: ConnectionProfile): boolean {
-  return (
-    before.kind !== after.kind ||
-    before.host !== after.host ||
-    before.port !== after.port ||
-    before.database !== after.database ||
-    before.user !== after.user ||
-    before.ssl !== after.ssl ||
-    before.sslCaPath !== after.sslCaPath ||
-    before.readOnly !== after.readOnly ||
-    before.redisDatabase !== after.redisDatabase
-  );
+  const target = ({
+    kind,
+    host,
+    port,
+    file,
+    database,
+    redisDatabase,
+    user,
+    authDatabase,
+    srv,
+    options,
+    ssl,
+    sslCaPath,
+    readOnly,
+  }: ConnectionProfile) =>
+    JSON.stringify([
+      kind,
+      host,
+      port,
+      file,
+      database,
+      redisDatabase,
+      user,
+      authDatabase,
+      srv,
+      options,
+      ssl,
+      sslCaPath,
+      readOnly,
+    ]);
+  return target(before) !== target(after);
 }
 
 function toCsv(columns: QueryColumn[], rows: (string | null)[][]): string {

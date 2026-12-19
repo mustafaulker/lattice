@@ -3,6 +3,7 @@ export * from './db';
 export * from './diff';
 export * from './git';
 export * from './graph';
+export * from './kinds';
 export * from './sql';
 export * from './theme';
 export * from './ui';
