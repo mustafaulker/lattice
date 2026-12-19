@@ -142,11 +142,16 @@ jobs:
           TAG: ${{ steps.prepare.outputs.tag }}
         run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest --verify-tag
 
+  # Starts a separate run, so a publish waiting for approval never blocks the next release.
   open-vsx:
     needs: release
     if: needs.release.outputs.skip != 'true'
-    uses: ./.github/workflows/publish-open-vsx.yml
-    with:
-      version: ${{ needs.release.outputs.version }}
-    secrets:
-      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Request Open VSX publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: gh workflow run publish-open-vsx.yml --repo "$GITHUB_REPOSITORY" --ref main -f version="$VERSION"

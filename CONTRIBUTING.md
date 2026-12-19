@@ -90,7 +90,13 @@ The same flow runs on `main`, includes all commits since the last release (break
 
 ### Open VSX
 
-After the GitHub release is published, [`.github/workflows/publish-open-vsx.yml`](.github/workflows/publish-open-vsx.yml) uploads the same VSIX files to [Open VSX](https://open-vsx.org), the registry Cursor installs extensions from. It needs the `OVSX_PAT` Actions secret, an Open VSX access token that can publish to the `lattice` namespace. If it fails, fix the cause and rerun it for that version; versions already published are skipped:
+[Open VSX](https://open-vsx.org) is the registry Cursor installs extensions from, and users who installed from it receive new versions automatically. Publishing there therefore needs a maintainer's approval:
+
+1. After the GitHub release is published, the release workflow starts [`.github/workflows/publish-open-vsx.yml`](.github/workflows/publish-open-vsx.yml), which waits on the `open-vsx` environment.
+2. Install the VSIX files from the GitHub release and check them in the editor.
+3. Open the waiting run under **Actions → Publish to Open VSX** and choose **Review deployments → Approve and deploy**, or reject it to keep the version off the registry.
+
+The workflow uploads the same VSIX files as the GitHub release. It reads `OVSX_PAT`, an Open VSX access token that can publish to the `lattice` namespace, from the environment's secrets; only runs on `main` can use that environment. If it fails, fix the cause and start it again for that version; versions already published are skipped:
 
 ```bash
 gh workflow run publish-open-vsx.yml -f version=<version>

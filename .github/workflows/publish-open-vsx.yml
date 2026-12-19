@@ -1,16 +1,11 @@
 name: Publish to Open VSX
+run-name: Publish ${{ inputs.version }} to Open VSX
 
 # Uploads the VSIX files of an existing GitHub release, so the registry serves the
-# same verified artifacts. Safe to rerun: versions already published are skipped.
+# same verified artifacts. The release workflow starts it for every new version, and
+# it waits for a reviewer of the open-vsx environment because users then receive the
+# update automatically. Safe to rerun: versions already published are skipped.
 on:
-  workflow_call:
-    inputs:
-      version:
-        required: true
-        type: string
-    secrets:
-      OVSX_PAT:
-        required: false
   workflow_dispatch:
     inputs:
       version:
@@ -24,6 +19,9 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    environment:
+      name: open-vsx
+      url: https://open-vsx.org/namespace/lattice
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -51,7 +49,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           if [ -z "$OVSX_PAT" ]; then
-            echo "::error::The OVSX_PAT secret is not set. Add it, then rerun this workflow for $VERSION."
+            echo "::error::The OVSX_PAT secret of the open-vsx environment is not set. Add it, then rerun this workflow for $VERSION."
             exit 1
           fi
           for name in git db; do
