@@ -19,7 +19,7 @@
     "vscode": "^1.96.0"
   },
   "categories": [
-    "Source Control",
+    "SCM Providers",
     "Other"
   ],
   "keywords": [
