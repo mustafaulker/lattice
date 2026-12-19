@@ -1,6 +1,4 @@
-// Builds the third-party notices shipped in each VSIX. The bundles contain code from
-// npm packages whose licenses require their copyright and permission notices to travel
-// with it, so the text is collected from the installed packages at packaging time.
+// Collects the licenses of bundled npm packages for the notices file in each VSIX.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 

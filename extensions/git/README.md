@@ -15,9 +15,9 @@ A focused Git tool window for VS Code and Cursor: commit graph, staging, diffs, 
 
 ## Install
 
-In Cursor, open the Extensions view, search for **Lattice Git** and choose **Install**. Then run **Lattice Git: Open Git Tool Window** from the Command Palette (`⌘⌥G` on macOS, `Ctrl+Alt+G` elsewhere).
+In Cursor, install **Lattice Git** from the Extensions view. In VS Code, use **Install from VSIX...** with `lattice-git-0.21.0.vsix` from [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest).
 
-In VS Code, download `lattice-git-0.21.0.vsix` from [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest) and choose **... → Install from VSIX...** in the Extensions view. The same file works in Cursor.
+Run **Lattice Git: Open Git Tool Window** (`⌘⌥G` on macOS, `Ctrl+Alt+G` elsewhere).
 
 ## Notes
 
@@ -27,7 +27,7 @@ In VS Code, download `lattice-git-0.21.0.vsix` from [GitHub Releases](https://gi
 
 ## Update
 
-Installed from the Extensions view, the extension updates automatically. Installing a VSIX turns that off: install each new VSIX over the existing version, or in Cursor turn on **Auto Update** on the extension's page. Settings are preserved.
+Installs from the Extensions view update automatically. After a VSIX install, install each new VSIX or, in Cursor, turn on **Auto Update** on the extension's page.
 
 ## Settings
 
@@ -40,4 +40,4 @@ Settings live under **Lattice Git**. Appearance uses `lattice.git.ui.density`, `
 
 The Fetch menu updates the auto fetch settings directly, writing to the scope that already overrides them or to user settings. Defaults follow the editor theme and fonts.
 
-Release notes live in [CHANGELOG.md](https://github.com/mustafaulker/lattice/blob/main/extensions/git/CHANGELOG.md). Licenses of the bundled libraries ship with the extension in `THIRD_PARTY_NOTICES.txt`.
+Release notes live in [CHANGELOG.md](https://github.com/mustafaulker/lattice/blob/main/extensions/git/CHANGELOG.md).

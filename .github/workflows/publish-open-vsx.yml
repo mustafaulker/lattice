@@ -1,10 +1,7 @@
 name: Publish to Open VSX
 run-name: Publish ${{ inputs.version }} to Open VSX
 
-# Uploads the VSIX files of an existing GitHub release, so the registry serves the
-# same verified artifacts. The release workflow starts it for every new version, and
-# it waits for a reviewer of the open-vsx environment because users then receive the
-# update automatically. Safe to rerun: versions already published are skipped.
+# Publishes a GitHub release's VSIX files to Open VSX after approval. Safe to rerun.
 on:
   workflow_dispatch:
     inputs:

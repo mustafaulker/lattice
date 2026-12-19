@@ -1,6 +1,5 @@
 // Packages one extension, naming the VSIX after its own manifest version so a
-// version bump never leaves a stale filename in the scripts. Also writes the
-// third-party notices that ship next to the extension's own license.
+// version bump never leaves a stale filename in the scripts.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';

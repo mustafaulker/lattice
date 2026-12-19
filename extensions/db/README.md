@@ -12,9 +12,9 @@ A focused database tool window for VS Code and Cursor for PostgreSQL and Redis: 
 
 ## Install
 
-In Cursor, open the Extensions view, search for **Lattice Database** and choose **Install**. Then run **Lattice Database: Open Database Tool Window** (`⌘⌥D` on macOS, `Ctrl+Alt+D` elsewhere).
+In Cursor, install **Lattice Database** from the Extensions view. In VS Code, use **Install from VSIX...** with `lattice-db-0.21.0.vsix` from [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest).
 
-In VS Code, download `lattice-db-0.21.0.vsix` from [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest) and choose **... → Install from VSIX...** in the Extensions view. The same file works in Cursor.
+Run **Lattice Database: Open Database Tool Window** (`⌘⌥D` on macOS, `Ctrl+Alt+D` elsewhere).
 
 ## Import
 
@@ -39,10 +39,10 @@ Nothing is written to the other clients' files. Profiles that already exist (sam
 
 ## Update
 
-Installed from the Extensions view, the extension updates automatically. Installing a VSIX turns that off: install each new VSIX over the existing version, or in Cursor turn on **Auto Update** on the extension's page. Profiles and settings are preserved.
+Installs from the Extensions view update automatically. After a VSIX install, install each new VSIX or, in Cursor, turn on **Auto Update** on the extension's page.
 
 ## Settings
 
 Settings live under **Lattice Database**. Appearance uses `lattice.db.ui.density`, `typeScale`, `radius`, `motion`, `fontFamily`, `accent`, `zebra` and `monoValues`. Database settings are `lattice.db.maxRows` (default 500, 10–10000), `lattice.db.confirmWrites` (default `true`), `lattice.db.connectTimeoutMs` (default 10000) and `lattice.db.historyLimit` (default 200, minimum 20). Defaults follow the editor theme and fonts.
 
-Release notes live in [CHANGELOG.md](https://github.com/mustafaulker/lattice/blob/main/extensions/db/CHANGELOG.md). Licenses of the bundled libraries ship with the extension in `THIRD_PARTY_NOTICES.txt`.
+Release notes live in [CHANGELOG.md](https://github.com/mustafaulker/lattice/blob/main/extensions/db/CHANGELOG.md).
