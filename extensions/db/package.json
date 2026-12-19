@@ -1,7 +1,7 @@
 {
   "name": "lattice-db",
   "displayName": "Lattice Database",
-  "description": "PostgreSQL and Redis in one tool window: catalog, SQL console, inline editing and key browser.",
+  "description": "PostgreSQL, SQLite and Redis in one tool window: tables, SQL console, inline editing, charts and key browser.",
   "icon": "media/icon.png",
   "version": "0.22.3",
   "publisher": "lattice",
@@ -25,9 +25,11 @@
   "keywords": [
     "postgresql",
     "postgres",
+    "sqlite",
     "redis",
     "sql",
-    "database"
+    "database",
+    "charts"
   ],
   "extensionKind": [
     "ui",
@@ -70,7 +72,7 @@
       },
       {
         "command": "lattice.db.importConnections",
-        "title": "Import Connections from Another Client",
+        "title": "Import Connections",
         "category": "Lattice Database",
         "icon": "$(cloud-download)"
       },

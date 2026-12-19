@@ -4,6 +4,27 @@ Notable changes to Lattice Git, following [Keep a Changelog](https://keepachange
 
 ## [Unreleased]
 
+### Added
+
+- Undo for discards, resets, history edits, dropped stashes and deleted branches.
+- Insights: commits per day and week, people and the files that change most.
+- The window, unfinished commit messages and a planned rebase return after a restart.
+- Lists, branches, history and diffs work with the keyboard.
+- The `git.path` setting is used.
+
+### Changed
+
+- Large diffs, long histories and idle repositories need far less work.
+- New icon and clearer colors in light and high contrast themes.
+
+### Fixed
+
+- Discarding or staging a file never touches nested repositories, ignored files or files with similar names.
+- Hunks of an outdated diff are refused, and files that are not UTF-8 keep their bytes.
+- Force push is refused when the remote has commits you have not seen.
+- Reworded messages stay with their commits during a rebase.
+- Slow pushes and hooks no longer end with a false error, and failed commands are reported.
+
 ## [0.22.3] - 2026-12-19
 
 ### Fixed

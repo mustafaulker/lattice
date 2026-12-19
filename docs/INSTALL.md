@@ -3,7 +3,7 @@
 Requires VS Code 1.96 or newer, or a compatible editor. Windows, macOS and Linux are supported, including WSL and remote hosts.
 
 - **Lattice Git** needs Git 2.23 or newer on the `PATH`.
-- **Lattice Database** stores passwords in the system keychain. On Linux this needs a keyring such as GNOME Keyring or KWallet.
+- **Lattice Database** needs VS Code 1.101 or newer for SQLite. It stores passwords in the system keychain. On Linux this needs a keyring such as GNOME Keyring or KWallet.
 
 Search for **Lattice Git** or **Lattice Database** in the Extensions view. Updates are automatic.
 
@@ -20,12 +20,12 @@ Turn on **Auto Update** on the extension's page to receive updates.
 
 ## Import connections
 
-Run **Lattice Database: Import Connections from Another Client**. Existing profiles are skipped and the other client's files are not changed.
+Run **Lattice Database: Import Connections**. Pick the connections to copy; saved ones are marked, and the files of other clients are only read.
 
-- **pgAdmin 4:** `pgadmin4.db` or an exported `servers.json`; passwords from `~/.pgpass`.
-- **JetBrains IDEs:** `.idea/dataSources.xml`; passwords from `~/.pgpass` if the data source uses it.
-- **Another Redis Desktop Manager:** its LevelDB store, including passwords.
-- **RESP.app / Redis Desktop Manager:** `~/.rdm/connections.json` or its LevelDB store.
-- **RedisInsight:** its app data.
-- **URLs:** `redis://` and `rediss://`.
-- **JSON:** an array of `{ kind, name, host, port, database, user, ssl, redisDatabase, password }`.
+- **Clients on this computer:** pgAdmin 4, JetBrains IDEs, Another Redis Desktop Manager, RESP.app and RedisInsight.
+- **Files:** exports of these clients, `.env` and other text files with addresses, and SQLite databases.
+- **Pasted text:** addresses such as `postgres://user:password@host:5432/database`, or JSON.
+
+Passwords are copied when the client keeps them readable. For pgAdmin 4 and JetBrains IDEs they come from `~/.pgpass`.
+
+The JSON format is an array of `{ kind, name, host, port, database, user, password, ssl, redisDatabase, file, group, readOnly }`, where `kind` is `postgres`, `sqlite` or `redis`.

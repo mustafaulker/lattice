@@ -1,7 +1,7 @@
 {
   "name": "lattice-git",
   "displayName": "Lattice Git",
-  "description": "Commit graph, staging, diffs, branches, blame and history in one tool window.",
+  "description": "Commit graph, staging, diffs, branches, undo and insights in one tool window.",
   "icon": "media/icon.png",
   "version": "0.22.3",
   "publisher": "lattice",
@@ -27,7 +27,10 @@
     "log",
     "graph",
     "diff",
-    "staging"
+    "staging",
+    "blame",
+    "rebase",
+    "undo"
   ],
   "extensionKind": [
     "workspace"
