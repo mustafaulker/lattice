@@ -45,23 +45,32 @@ npm run install:cursor # package and install both extensions into Cursor
 npm run format         # format files with Prettier
 npm run format:check   # verify formatting
 npm run release:zip    # build, package and create dist/lattice-<version>.zip
+npm run release:prepare -- --dry-run # preview the next automated release
 ```
 
-Version bumps happen only when cutting a release: patch for fixes, minor for features. The root package, shared packages and both extensions share one version, so VSIX and archive names follow automatically. Use `npm run bump -- <version>` to update manifests and documentation.
+All workspace manifests and both extensions share one version, so VSIX and archive names follow automatically. Do not bump versions or edit changelogs in pull requests; the release workflow updates them on merge.
 
 ## Releasing
 
-Releases are built and published by [`.github/workflows/release.yml`](.github/workflows/release.yml) when a version tag is pushed. Update both extension changelogs, bump the version, commit and push the matching tag:
+Merging a pull request into `main` runs [`.github/workflows/release.yml`](.github/workflows/release.yml). The workflow reads Conventional Commits since the last `v*` tag, computes the bump, updates the manifests, `package-lock.json` and both extension changelogs, runs formatting, tests, packaging and the host smoke test, commits `chore(release): <version>`, pushes the annotated tag and publishes an immutable GitHub release with `SHA256SUMS` and changelog-based notes.
+
+| Merged PR title                                                                                | Version bump      |
+| ---------------------------------------------------------------------------------------------- | ----------------- |
+| `feat(...)`                                                                                    | minor             |
+| `fix(...)`, `perf(...)`, `revert(...)`                                                         | patch             |
+| `refactor(...)`, `docs(...)`, `test(...)`, `style(...)`, `build(...)`, `ci(...)`, `chore(...)` | no release        |
+| any type with `!`                                                                              | manual major only |
+
+Breaking changes are never released automatically: the workflow stops with instructions when it finds `!` or a `BREAKING CHANGE:` footer, and a maintainer cuts the major release explicitly with `gh workflow run release.yml -f bump=major` or **Actions → Release → Run workflow**. Never create release tags or GitHub releases manually; published releases and tags are immutable.
+
+Preview the next release and generated notes locally:
 
 ```bash
-npm run bump -- 0.20.1
-# add the 0.20.1 section to extensions/git/CHANGELOG.md and extensions/db/CHANGELOG.md
-git commit -am "chore(release): 0.20.1"
-git tag -a v0.20.1 -m "Lattice 0.20.1"
-git push origin main v0.20.1
+npm run release:prepare -- --dry-run
+npm run release:notes -- <version>
 ```
 
-The workflow checks that the tag matches every manifest, runs unit and integration tests, builds the archive and VSIX files with `SHA256SUMS`, renders release notes from the extension changelogs, and publishes the GitHub release as immutable. Use `npm run release:notes -- <version>` locally to preview the generated notes.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for branch protection, commit rules and the full contribution flow, and [AGENTS.md](AGENTS.md) for coding-agent guidance.
 
 ## Testing
 
@@ -79,6 +88,10 @@ Both windows share appearance settings under `lattice.<extension>.ui.*`: `densit
 
 - **Git:** `lattice.git.statusBar`, `pullMode`, `runHooks`, `confirmDestructive`, `logLimit`, `autoRefresh`, and the background fetch settings `autoFetch`, `autoFetchInterval`, `autoFetchTags` and `autoFetchPrune` (also available from the Fetch menu).
 - **Database:** `lattice.db.maxRows`, `confirmWrites`, `connectTimeoutMs` and `historyLimit`.
+
+## Security
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
