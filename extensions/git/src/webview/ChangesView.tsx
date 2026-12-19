@@ -7,6 +7,8 @@ import {
   ContextMenu,
   Icon,
   IconButton,
+  formatShortcut,
+  platformShortcut,
   usePersistentState,
   type MenuEntry,
 } from '@lattice/ui/core';
@@ -765,14 +767,14 @@ function CommitPanel() {
         )}
         <div className="git-commit-summary">
           <span>{plural(stagedCount, 'file')} staged</span>
-          <span className="lat-faint">⌘↵ to commit</span>
+          <span className="lat-faint">{formatShortcut('Mod+Enter')} to commit</span>
         </div>
         <Button
           variant="primary"
           icon="check"
           className="git-commit-btn"
           title={amend ? 'Replace the last commit' : 'Commit the staged files'}
-          aria-keyshortcuts="Meta+Enter"
+          aria-keyshortcuts={platformShortcut('Mod+Enter')}
           disabled={!!busy || (stagedCount === 0 && !amend)}
           onClick={() => commit(false)}
         >
