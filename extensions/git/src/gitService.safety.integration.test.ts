@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { GitRebaseStep } from '@lattice/protocol';
 import { GitService } from './gitService';
 
 /** Regression tests for operations that once changed or deleted the wrong thing. */
@@ -62,6 +63,9 @@ async function commitAll(service: GitService, message: string): Promise<string> 
 const read = (dir: string, name: string) => readFile(join(dir, name), 'utf8');
 const exists = async (dir: string, name: string) => !!(await lstat(join(dir, name)).catch(() => null));
 const status = async (service: GitService) => (await service.run(['status', '--short'])).stdout.trim();
+const subjects = async (service: GitService) =>
+  (await service.run(['log', '--format=%s'])).stdout.trim().split('\n');
+
 describe('discard', () => {
   it('keeps nested repositories and ignored files', async () => {
     const { dir, service } = await repo({ '.gitignore': '.env\n' });
@@ -246,6 +250,72 @@ describe('hunks and lines', () => {
     expect((await service.run(['show', ':src/a.txt'])).stdout).toBe('one\ntwo\nthree');
     expect((await service.discardLines(await select('ONE'))).ok).toBe(true);
     expect(await read(dir, 'src/a.txt')).toBe('two\nthree');
+  });
+});
+
+describe('rebase messages', () => {
+  async function history(names: string[]) {
+    const { dir, service } = await repo({ 'base.txt': 'base\n' });
+    const shas: string[] = [];
+    for (const name of names) {
+      await write(dir, { [`${name}.txt`]: name });
+      shas.push(await commitAll(service, name));
+    }
+    const base = (await service.run(['rev-parse', `HEAD~${names.length}`])).stdout.trim();
+    const rebase = (steps: Array<Omit<GitRebaseStep, 'sha'>>) =>
+      service.interactiveRebase({
+        base,
+        root: false,
+        steps: steps.map((step, i) => ({ sha: shas[i]!, ...step })),
+      });
+    return { service, rebase };
+  }
+
+  it('gives each message to its own commit after a squash chain', async () => {
+    const { service, rebase } = await history(['a', 'b', 'c', 'd']);
+    const result = await rebase([
+      { action: 'pick' },
+      { action: 'squash', message: 'first three' },
+      { action: 'squash' },
+      { action: 'reword', message: 'last\n\n#42 stays\n# so does this' },
+    ]);
+    expect(result.ok).toBe(true);
+    expect(await subjects(service)).toEqual(['last', 'first three', 'initial']);
+    const body = await service.run(['log', '-1', '--format=%b']);
+    expect(body.stdout.trim()).toBe('#42 stays\n# so does this');
+  });
+
+  it('keeps the message of a pick that stopped at a conflict', async () => {
+    const { dir, service } = await repo({ 'a.txt': 'base\n' });
+    const shas: string[] = [];
+    for (const name of ['one', 'two']) {
+      await write(dir, { 'a.txt': `${name}\n` });
+      shas.push(await commitAll(service, name));
+    }
+    await write(dir, { 'b.txt': 'three\n' });
+    shas.push(await commitAll(service, 'three'));
+    await service.run(['config', 'core.commentChar', ';']);
+
+    const started = await service.interactiveRebase({
+      base: (await service.run(['rev-parse', 'HEAD~3'])).stdout.trim(),
+      root: false,
+      steps: [
+        { sha: shas[0]!, action: 'drop' },
+        { sha: shas[1]!, action: 'pick' },
+        { sha: shas[2]!, action: 'reword', message: '; three reworded' },
+      ],
+    });
+    expect(started.ok).toBe(false);
+    await write(dir, { 'a.txt': 'two\n' });
+    await service.stage([{ path: 'a.txt' }]);
+    expect((await service.continueOperation()).ok).toBe(true);
+    const log = await service.run(['log', '--format=%B%x00']);
+    expect(log.stdout.split('\0').map((message) => message.trim())).toEqual([
+      '; three reworded',
+      'two',
+      'initial',
+      '',
+    ]);
   });
 });
 

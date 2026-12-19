@@ -232,7 +232,7 @@ const BASE_ENV = {
 export class GitService {
   readonly consoleEntries: GitConsoleEntry[] = [];
   private consoleSequence = 0;
-  private rebaseHelper: { dir: string; env: Record<string, string> } | null = null;
+  private rebaseHelper: { dir: string; env: Record<string, string>; config: string[] } | null = null;
 
   constructor(readonly root: string) {}
 
@@ -1002,7 +1002,7 @@ export class GitService {
     };
     if (!state.operation) return { ok: false, message: 'No operation is in progress.' };
     const args = commands[state.operation];
-    const result = await this.run(args, state.operation === 'rebase' ? { env: this.rebaseEnv() } : {});
+    const result = await this.run(args, state.operation === 'rebase' ? this.rebaseOptions() : {});
     await this.cleanupRebaseHelper();
     return result.code === 0 ? { ok: true } : failure(result, `git ${args.join(' ')}`);
   }
@@ -1018,8 +1018,8 @@ export class GitService {
     };
     const operation = state.operation;
     const args = commands[operation];
-    const env = operation === 'rebase' ? this.rebaseEnv() : { GIT_EDITOR: 'true' };
-    const result = await this.run(args, { timeout: 180_000, env });
+    const options = operation === 'rebase' ? this.rebaseOptions() : { env: { GIT_EDITOR: 'true' } };
+    const result = await this.run(args, options);
     if (result.code === 0) await this.cleanupRebaseHelper();
     return result.code === 0
       ? { ok: true, message: result.stdout.trim() || result.stderr.trim() }
@@ -1032,8 +1032,8 @@ export class GitService {
     if (state.operation === 'merge')
       return { ok: false, message: 'A merge cannot be skipped; abort it instead.' };
     const args = [state.operation, '--skip'];
-    const env = state.operation === 'rebase' ? this.rebaseEnv() : {};
-    const result = await this.run(args, { timeout: 180_000, env });
+    const options = state.operation === 'rebase' ? this.rebaseOptions() : { env: { GIT_EDITOR: 'true' } };
+    const result = await this.run(args, options);
     if (result.code === 0) await this.cleanupRebaseHelper();
     return result.code === 0 ? { ok: true } : failure(result, `git ${args.join(' ')}`);
   }
@@ -1235,8 +1235,18 @@ export class GitService {
       .filter(Boolean);
   }
 
-  private rebaseEnv(): Record<string, string> {
-    return this.rebaseHelper?.env ?? { GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: 'true' };
+  private rebaseOptions(): Pick<GitRunOptions, 'env' | 'config'> {
+    const { env, config } = this.rebaseHelper ?? {
+      env: { GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: 'true' },
+      config: [],
+    };
+    return { env, config };
+  }
+
+  private async commentChar(): Promise<string> {
+    const result = await this.run(['config', '--get', 'core.commentChar']);
+    const value = result.stdout.trim();
+    return !value || value === 'auto' ? '#' : value;
   }
 
   private async cleanupRebaseHelper(): Promise<void> {
@@ -1268,18 +1278,14 @@ export class GitService {
     const statePath = path.join(dir, 'state.json');
     const sequencePath = path.join(dir, 'sequence.cjs');
     const editPath = path.join(dir, 'edit.cjs');
-    const edits: Array<string | null> = [];
-    for (const step of steps) {
-      if (step.action === 'reword' || step.action === 'squash') {
-        edits.push(step.message ?? null);
-      }
-    }
+    const messages = rebaseMessages(steps);
+    const commentChar = await this.commentChar();
     await fs.writeFile(
       statePath,
       JSON.stringify({
         steps: steps.map((step) => ({ action: step.action, sha: step.sha })),
-        edits,
-        editIndex: 0,
+        messages,
+        commentChar,
       }),
     );
     await fs.writeFile(
@@ -1289,7 +1295,7 @@ export class GitService {
         'const statePath = process.argv[2];',
         'const todoPath = process.argv[3];',
         "const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));",
-        "const lines = ['# Lattice interactive rebase todo', ...state.steps.map((step) => `${step.action} ${step.sha}`)];",
+        'const lines = state.steps.map((step) => `${step.action} ${step.sha}`);',
         "fs.writeFileSync(todoPath, lines.join('\\n') + '\\n');",
       ].join('\n'),
     );
@@ -1297,13 +1303,18 @@ export class GitService {
       editPath,
       [
         "const fs = require('node:fs');",
+        "const path = require('node:path');",
         'const statePath = process.argv[2];',
         'const messagePath = process.argv[3];',
         "const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));",
-        'const message = state.edits[state.editIndex] ?? null;',
-        'state.editIndex += 1;',
-        "if (typeof message === 'string') fs.writeFileSync(messagePath, message.endsWith('\\n') ? message : message + '\\n');",
-        'fs.writeFileSync(statePath, JSON.stringify(state));',
+        // Git opens the editor once per squash chain and again after a conflict, so the current
+        // step comes from Git's own list instead of a count.
+        "const donePath = path.join(path.dirname(messagePath), 'rebase-merge', 'done');",
+        "const done = fs.existsSync(donePath) ? fs.readFileSync(donePath, 'utf8').trim().split('\\n').at(-1) : '';",
+        "const sha = done.split(' ')[1] ?? '';",
+        'const entry = sha && state.messages.find(([key]) => key.startsWith(sha) || sha.startsWith(key));',
+        "const text = entry ? entry[1] : fs.readFileSync(messagePath, 'utf8').split('\\n').filter((line) => !line.startsWith(state.commentChar)).join('\\n');",
+        "fs.writeFileSync(messagePath, text.endsWith('\\n') ? text : text + '\\n');",
       ].join('\n'),
     );
     const env = {
@@ -1311,10 +1322,16 @@ export class GitService {
       GIT_EDITOR: `"${process.execPath}" "${editPath}" "${statePath}"`,
       GIT_TERMINAL_PROMPT: '0',
     };
-    this.rebaseHelper = { dir, env };
+    // Git removes comment lines from edited messages. Keep them when a typed message has some; the
+    // editor script then removes Git's own comments.
+    const hasComment = messages.some(([, text]) =>
+      text.split('\n').some((line) => line.startsWith(commentChar)),
+    );
+    const config = hasComment ? ['commit.cleanup=whitespace'] : [];
+    this.rebaseHelper = { dir, env, config };
     // --autostash keeps uncommitted work safe while local commits are replayed.
     const args = ['rebase', '-i', '--autostash', ...(plan.root ? ['--root'] : [plan.base!])];
-    const result = await this.run(args, { env, timeout: 180_000 });
+    const result = await this.run(args, { env, config });
     if (result.code === 0) {
       await this.cleanupRebaseHelper();
       return { ok: true, message: result.stdout.trim() || result.stderr.trim() };
@@ -2102,6 +2119,20 @@ async function detectOperation(gitDir: string): Promise<GitOperation> {
 function failure(result: GitCommandResult, command: string): GitActionResult {
   const detail = result.stderr.trim() || result.stdout.trim();
   return { ok: false, message: detail.split('\n')[0] || 'Git command failed.', stderr: detail || command };
+}
+
+/** The message for each step that opens an editor. A squash chain opens it once, at its last step. */
+function rebaseMessages(steps: GitRebaseStep[]): Array<[sha: string, message: string]> {
+  const messages: Array<[string, string]> = [];
+  let chain: string | undefined;
+  for (const step of steps) {
+    if (step.action === 'drop') continue;
+    if (step.action === 'squash') chain = step.message ?? chain;
+    else if (step.action !== 'fixup') chain = undefined;
+    const message = step.action === 'reword' ? step.message : chain;
+    if (message !== undefined) messages.push([step.sha, message]);
+  }
+  return messages;
 }
 
 function uniquePaths(entries: GitPathParam[]): string[] {
