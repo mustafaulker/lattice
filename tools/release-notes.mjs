@@ -32,9 +32,7 @@ function changelogSection(path) {
 const gitNotes = changelogSection('extensions/git/CHANGELOG.md');
 const dbNotes = changelogSection('extensions/db/CHANGELOG.md');
 
-process.stdout.write(`Lattice ${version} — Git and database tool windows for VS Code and Cursor.
-
-## Lattice Git
+process.stdout.write(`## Lattice Git
 
 ${gitNotes}
 
@@ -42,25 +40,5 @@ ${gitNotes}
 
 ${dbNotes}
 
-## Downloads
-
-| Asset | Contents |
-| --- | --- |
-| \`lattice-${version}.zip\` | Both VSIX packages, \`INSTALL.md\` and \`AGENT-INSTALL.md\` |
-| \`lattice-git-${version}.vsix\` | Lattice Git extension |
-| \`lattice-db-${version}.vsix\` | Lattice Database extension |
-| \`SHA256SUMS\` | SHA-256 checksums for the assets above |
-
-## Install
-
-Requires VS Code or Cursor 1.96 or newer.
-
-\`\`\`bash
-cursor --install-extension lattice-git-${version}.vsix
-cursor --install-extension lattice-db-${version}.vsix
-\`\`\`
-
-Use \`code --install-extension\` for VS Code, then reload the window. Verify downloads with \`sha256sum -c SHA256SUMS\` (\`shasum -a 256 -c SHA256SUMS\` on macOS). Full instructions are in \`INSTALL.md\`; \`AGENT-INSTALL.md\` is a runbook for coding agents.
-
-Both extensions are self-contained bundles: no runtime Node.js or \`node_modules\` is required. MIT licensed.
+Install from the Extensions view, or see [INSTALL.md](https://github.com/mustafaulker/lattice/blob/v${version}/docs/INSTALL.md).
 `);
