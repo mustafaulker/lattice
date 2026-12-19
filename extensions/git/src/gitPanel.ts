@@ -180,6 +180,8 @@ export class GitPanel {
       };
       this.initialView = undefined;
       this.postEvent('git/init', payload);
+      // Report why the state is missing instead of only showing an empty window.
+      if (!payload.state) await this.sendState();
       return;
     }
     if (message.kind !== 'request') return;

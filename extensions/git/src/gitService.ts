@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ExecFileException } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -63,9 +63,14 @@ import type {
 import { buildLinePatch, buildPatch, parseUnifiedDiff, unquotePath } from '@lattice/protocol';
 
 interface GitRunOptions {
-  input?: string;
+  input?: string | Buffer;
+  /** Milliseconds; 0 waits for as long as the command needs. */
   timeout?: number;
   env?: Record<string, string>;
+  /** Settings for this command only, as `key=value`. */
+  config?: string[];
+  /** `latin1` keeps every byte of files that are not UTF-8. Defaults to `utf8`. */
+  encoding?: 'utf8' | 'latin1';
   /** Log this command to the Git console even when it is normally quiet. */
   forceLog?: boolean;
   /** Hide this command from the Git console even when it normally logs. */
@@ -85,7 +90,7 @@ export interface GitFetchOptions {
 }
 
 const REF_FORMAT =
-  '%(refname)%00%(objectname)%00%(*objectname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track)%00%(subject)%00%(authoremail:trim)';
+  '%(refname)%00%(objectname)%00%(*objectname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track)%00%(subject)%00%(authoremail)';
 
 const LOGGED_COMMANDS = new Set([
   'add',
@@ -109,6 +114,28 @@ const LOGGED_COMMANDS = new Set([
   'worktree',
   'remote',
 ]);
+
+/** Commands that write the working tree or the index. Stopping one halfway leaves files half updated. */
+const UNLIMITED_COMMANDS = new Set([
+  'add',
+  'apply',
+  'checkout',
+  'cherry-pick',
+  'clean',
+  'commit',
+  'merge',
+  'pull',
+  'rebase',
+  'reset',
+  'restore',
+  'revert',
+  'rm',
+  'stash',
+  'switch',
+  'worktree',
+]);
+
+const READ_TIMEOUT_MS = 45_000;
 
 /** Commands worth showing in the Git console: mutations and user-visible operations. */
 function shouldLogCommand(args: string[]): boolean {
@@ -184,12 +211,16 @@ export class GitError extends Error {
   }
 }
 
+const SHA_PATTERN = /^[0-9a-f]{4,40}$/i;
+
 const REBASE_ACTIONS = new Set<string>(['pick', 'reword', 'squash', 'fixup', 'drop']);
 
 const GIT_PREFIX = ['-c', 'core.quotePath=false', '-c', 'color.ui=false'];
 const BASE_ENV = {
   ...process.env,
   GIT_TERMINAL_PROMPT: '0',
+  // `git status` would otherwise lock and rewrite the index, which the watcher reports as a change.
+  GIT_OPTIONAL_LOCKS: '0',
 };
 
 export class GitService {
@@ -211,7 +242,10 @@ export class GitService {
     const tokens = tokenizeGitCommand(commandLine.trim());
     if (tokens[0] === 'git') tokens.shift();
     if (tokens.length === 0) throw new GitError('Enter a git command.', '', 'git');
-    const result = await this.run(tokens, { timeout: 120_000, forceLog: true });
+    const result = await this.run(tokens, {
+      ...(UNLIMITED_COMMANDS.has(tokens[0]!) ? {} : { timeout: 120_000 }),
+      forceLog: true,
+    });
     const entry = this.consoleEntries.at(-1);
     if (entry) return entry;
     return this.recordConsole(tokens, result, 0);
@@ -227,7 +261,9 @@ export class GitService {
 
   async run(args: string[], options: GitRunOptions = {}): Promise<GitCommandResult> {
     const started = Date.now();
-    const result = await execGit(this.root, [...GIT_PREFIX, ...args], options);
+    const config = (options.config ?? []).flatMap((entry) => ['-c', entry]);
+    const timeout = options.timeout ?? (UNLIMITED_COMMANDS.has(args[0] ?? '') ? 0 : READ_TIMEOUT_MS);
+    const result = await execGit(this.root, [...GIT_PREFIX, ...config, ...args], { ...options, timeout });
     if (!options.quiet && (options.forceLog || shouldLogCommand(args))) {
       this.recordConsole(args, result, Date.now() - started);
     }
@@ -300,6 +336,9 @@ export class GitService {
       this.readCommitTemplate(),
     ]);
 
+    if (status.code !== 0) {
+      throw new GitError('Could not read the repository status.', status.stderr, 'git status');
+    }
     const parsed = parseStatusV2(status.stdout);
     const refs = parseRefs(refsRaw.stdout);
     const remotes = parseRemotes(remotesRaw.stdout);
@@ -349,7 +388,7 @@ export class GitService {
     const result = await this.run(['rev-parse', '--verify', '--quiet', `${value}^{commit}`]);
     if (result.code !== 0) return null;
     const sha = result.stdout.trim();
-    return /^[0-9a-f]{4,40}$/i.test(sha) ? sha : null;
+    return SHA_PATTERN.test(sha) ? sha : null;
   }
 
   async getLog(params: GitLogParams): Promise<GitLogResult> {
@@ -378,7 +417,9 @@ export class GitService {
       args.push(assertRef(params.branch ?? 'HEAD'));
     }
     args.push('--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%s%x00%b%x00%G?%x1e');
-    if (params.path) args.push('--', params.path);
+    // Without `--`, a branch named like a folder is ambiguous.
+    args.push('--');
+    if (params.path) args.push(params.path);
 
     const [log, refsRaw, head] = await Promise.all([
       this.run(args),
@@ -781,7 +822,7 @@ export class GitService {
           : '--no-rebase',
     ];
     // A divergent merge must not wait on an editor window; accept the default message.
-    const result = await this.run(args, { timeout: 180_000, env: { GIT_EDITOR: 'true' } });
+    const result = await this.run(args, { env: { GIT_EDITOR: 'true' } });
     if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
     return { ok: true, message: result.stderr.trim() };
   }
@@ -831,6 +872,8 @@ export class GitService {
       args = localRef ? ['switch', local] : ['switch', '-c', local, '--track', ref.name];
     } else if (ref?.kind === 'tag') {
       args = ['switch', '--detach', ref.name];
+    } else if (!ref && SHA_PATTERN.test(params.ref)) {
+      args = ['switch', '--detach', params.ref];
     } else {
       args = ['switch', assertRef(params.ref)];
     }
@@ -883,7 +926,7 @@ export class GitService {
     const args = ['merge', '--no-edit'];
     if (params.noFf) args.push('--no-ff');
     args.push(ref);
-    const result = await this.run(args, { timeout: 120_000, env: { GIT_EDITOR: 'true' } });
+    const result = await this.run(args, { env: { GIT_EDITOR: 'true' } });
     return result.code === 0
       ? { ok: true, message: result.stdout.trim() }
       : failure(result, `git ${args.join(' ')}`);
@@ -891,7 +934,7 @@ export class GitService {
 
   async rebase(params: GitRebaseParams): Promise<GitActionResult> {
     const ref = assertRef(params.ref);
-    const result = await this.run(['rebase', ref], { timeout: 120_000 });
+    const result = await this.run(['rebase', ref], { env: { GIT_EDITOR: 'true' } });
     return result.code === 0
       ? { ok: true, message: result.stdout.trim() }
       : failure(result, `git rebase ${ref}`);
@@ -944,26 +987,26 @@ export class GitService {
   }
 
   async cherryPick(sha: string): Promise<GitActionResult> {
-    const result = await this.run(['cherry-pick', assertSha(sha)], { timeout: 120_000 });
+    const result = await this.run(['cherry-pick', assertSha(sha)]);
     return result.code === 0 ? { ok: true } : failure(result, `git cherry-pick ${sha}`);
   }
 
   async cherryPickMany(shas: string[]): Promise<GitActionResult> {
     const revisions = shas.map((sha) => assertSha(sha));
     if (revisions.length === 0) return { ok: false, message: 'Select at least one commit.' };
-    const result = await this.run(['cherry-pick', ...revisions], { timeout: 180_000 });
+    const result = await this.run(['cherry-pick', ...revisions]);
     return result.code === 0 ? { ok: true } : failure(result, `git cherry-pick ${revisions.join(' ')}`);
   }
 
   async revertCommit(sha: string): Promise<GitActionResult> {
-    const result = await this.run(['revert', '--no-edit', assertSha(sha)], { timeout: 120_000 });
+    const result = await this.run(['revert', '--no-edit', assertSha(sha)]);
     return result.code === 0 ? { ok: true } : failure(result, `git revert ${sha}`);
   }
 
   async revertMany(shas: string[]): Promise<GitActionResult> {
     const revisions = shas.map((sha) => assertSha(sha));
     if (revisions.length === 0) return { ok: false, message: 'Select at least one commit.' };
-    const result = await this.run(['revert', '--no-edit', ...revisions], { timeout: 180_000 });
+    const result = await this.run(['revert', '--no-edit', ...revisions]);
     return result.code === 0 ? { ok: true } : failure(result, `git revert ${revisions.join(' ')}`);
   }
 
@@ -974,7 +1017,7 @@ export class GitService {
     const head = await this.run(['rev-parse', 'HEAD']);
     if (head.code === 0 && head.stdout.trim() === revision) {
       // `--only` rewrites the message without folding anything already staged.
-      const result = await this.run(['commit', '--amend', '--only', '-m', text], { timeout: 120_000 });
+      const result = await this.run(['commit', '--amend', '--only', '-m', text]);
       return result.code === 0 ? { ok: true } : failure(result, 'git commit --amend');
     }
     const plan = await this.planFromCommit(revision);
@@ -1521,7 +1564,7 @@ export class GitService {
     const args = params.create
       ? ['worktree', 'add', '-b', branch, target, 'HEAD']
       : ['worktree', 'add', target, branch];
-    const result = await this.run(args, { timeout: 120_000 });
+    const result = await this.run(args);
     return result.code === 0
       ? { ok: true, message: result.stderr.trim() || result.stdout.trim() }
       : failure(result, `git ${args.join(' ')}`);
@@ -1531,7 +1574,7 @@ export class GitService {
     const args = ['worktree', 'remove'];
     if (params.force) args.push('--force');
     args.push(params.path);
-    const result = await this.run(args, { timeout: 120_000 });
+    const result = await this.run(args);
     return result.code === 0 ? { ok: true } : failure(result, `git ${args.join(' ')}`);
   }
 
@@ -1591,7 +1634,7 @@ export class GitService {
 }
 
 function assertSha(value: string): string {
-  if (!/^[0-9a-f]{4,40}$/i.test(value)) throw new GitError('Invalid revision.', '', 'git');
+  if (!SHA_PATTERN.test(value)) throw new GitError('Invalid revision.', '', 'git');
   return value;
 }
 
@@ -1602,32 +1645,58 @@ function assertRef(value: string): string {
   return value;
 }
 
-function execGit(cwd: string, args: string[], options: GitRunOptions = {}): Promise<GitCommandResult> {
+/** `git` found through PATH; Windows also searches the working folder, which is the repository. */
+let windowsGit: string | undefined;
+
+async function gitCommand(): Promise<string | null> {
+  if (process.platform !== 'win32') return 'git';
+  windowsGit ??= await findOnPath('git.exe', process.env.PATH ?? '');
+  return windowsGit ?? null;
+}
+
+export async function findOnPath(name: string, searchPath: string): Promise<string | undefined> {
+  for (const entry of searchPath.split(path.delimiter)) {
+    const folder = entry.replace(/^"|"$/g, '');
+    const file = path.join(folder, name);
+    // A relative entry such as `.` would lead back to the repository.
+    if (path.isAbsolute(folder) && (await fs.stat(file).catch(() => null))?.isFile()) return file;
+  }
+  return undefined;
+}
+
+async function execGit(cwd: string, args: string[], options: GitRunOptions = {}): Promise<GitCommandResult> {
+  const command = await gitCommand();
+  if (!command) return { stdout: '', stderr: 'Git was not found on the PATH.', code: -1 };
   return new Promise((resolve) => {
     const child = execFile(
-      'git',
+      command,
       args,
       {
         cwd,
         env: { ...BASE_ENV, ...options.env },
-        encoding: 'utf8',
+        encoding: options.encoding ?? 'utf8',
         maxBuffer: 64 * 1024 * 1024,
-        timeout: options.timeout ?? 45_000,
+        timeout: options.timeout ?? READ_TIMEOUT_MS,
       },
       (error, stdout, stderr) => {
-        const code =
-          error && typeof (error as { code?: unknown }).code === 'number'
-            ? (error as { code: number }).code
-            : error
-              ? 1
-              : 0;
-        resolve({ stdout: stdout ?? '', stderr: stderr ?? '', code });
+        // Without an exit code Git did not start or was stopped; -1 keeps that apart from its own codes.
+        const code = !error ? 0 : typeof error.code === 'number' ? error.code : -1;
+        const reason = code === -1 && error ? spawnFailure(error) : '';
+        const detail =
+          options.encoding === 'latin1' ? Buffer.from(stderr, 'latin1').toString('utf8') : stderr;
+        resolve({ stdout, stderr: detail || reason, code });
       },
     );
-    if (options.input !== undefined && child.stdin) {
-      child.stdin.end(options.input);
-    }
+    // Git may exit before it has read everything.
+    child.stdin?.on('error', () => undefined);
+    if (options.input !== undefined) child.stdin?.end(options.input);
   });
+}
+
+function spawnFailure(error: ExecFileException): string {
+  // A missing repository folder gives the same error.
+  if (error.code === 'ENOENT') return 'Git could not be started. Check that it is on the PATH.';
+  return error.killed ? 'Git took too long and was stopped.' : error.message;
 }
 
 export interface ParsedStatus {
@@ -1966,7 +2035,8 @@ export function parseNumstat(raw: string): Map<string, Numstat> {
 export function parseRemotes(raw: string): { name: string; url: string }[] {
   const remotes = new Map<string, string>();
   for (const line of raw.split('\n')) {
-    const match = /^(\S+)\s+(\S+)\s+\((fetch|push)\)$/.exec(line.trim());
+    // Local URLs can contain spaces, and a partial clone adds its filter at the end.
+    const match = /^(\S+)\s+(.+?)\s+\((fetch|push)\)(?:\s+\[.*\])?$/.exec(line.trim());
     if (!match) continue;
     if (match[3] === 'fetch') remotes.set(match[1]!, match[2]!);
   }
@@ -1992,7 +2062,7 @@ async function detectOperation(gitDir: string): Promise<GitOperation> {
 
 function failure(result: GitCommandResult, command: string): GitActionResult {
   const detail = result.stderr.trim() || result.stdout.trim();
-  return { ok: false, message: detail.split('\n')[0] ?? 'Git command failed.', stderr: detail || command };
+  return { ok: false, message: detail.split('\n')[0] || 'Git command failed.', stderr: detail || command };
 }
 
 function uniquePaths(entries: GitPathParam[]): string[] {
