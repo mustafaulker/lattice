@@ -50,7 +50,7 @@ export function ConsoleView() {
           <EmptyState
             icon="terminal"
             title="No commands yet"
-            hint="Git commands run by Lattice Git appear here with their output."
+            hint="Git commands and their output appear here."
           />
         ) : (
           entries.map((entry) => (

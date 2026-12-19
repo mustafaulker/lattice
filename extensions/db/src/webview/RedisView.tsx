@@ -183,7 +183,7 @@ export function RedisView({ tab }: { tab: RedisTab }) {
                 <EmptyState
                   icon="search"
                   title="No key matches in any database"
-                  hint="The pattern is matched with SCAN, which sees only the keys it walked; try a broader one."
+                  hint="Try a broader pattern."
                 />
               )}
               {tab.dbSearch.truncated && (
@@ -265,7 +265,7 @@ export function RedisView({ tab }: { tab: RedisTab }) {
 
       <div className="db-redis-value">
         {!selected ? (
-          <EmptyState icon="key" title="Select a key" hint="Its type, expiry and value appear here." />
+          <EmptyState icon="key" title="Select a key" />
         ) : tab.valueLoading && !value ? (
           <Loading label="Loading key…" />
         ) : value ? (

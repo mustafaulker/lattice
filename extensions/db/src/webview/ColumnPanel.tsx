@@ -63,7 +63,7 @@ export function ColumnPanel({
       </div>
       <div className="db-inspector-note">
         {result.truncated
-          ? `From the ${formatNumber(summary.rows)} rows that are loaded.`
+          ? `From ${formatNumber(summary.rows)} loaded rows`
           : `From ${formatNumber(summary.rows)} rows.`}
       </div>
     </aside>

@@ -939,11 +939,7 @@ function CommitDetails({
   if (!commit) {
     return (
       <aside className="git-details">
-        <EmptyState
-          icon="git-commit"
-          title="Select a commit"
-          hint="Its message, files and actions will appear here."
-        />
+        <EmptyState icon="git-commit" title="Select a commit" hint="Its message and files appear here." />
       </aside>
     );
   }

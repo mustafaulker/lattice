@@ -130,11 +130,7 @@ export function DiffView({
       </div>
 
       {diff.binary ? (
-        <EmptyState
-          icon="file"
-          title="Binary file"
-          hint="Binary changes cannot be displayed in the text diff."
-        />
+        <EmptyState icon="file" title="Binary file" hint="Binary files have no text diff." />
       ) : diff.hunks.length === 0 ? (
         <EmptyState
           icon="file"

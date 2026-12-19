@@ -48,7 +48,6 @@ function Review({ tab }: { tab: TableTab }) {
           {view === 'changes' ? <Changes tab={tab} /> : <Statements tab={tab} />}
         </div>
         <div className="db-modal-footer">
-          <span className="db-import-note">Everything is saved together, or nothing is.</span>
           <span className="grow" />
           <Button onClick={closeReview} disabled={tab.saving}>
             Back

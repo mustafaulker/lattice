@@ -104,7 +104,7 @@ export function ImportDialog() {
             <EmptyState
               icon="search"
               title="No other client found on this computer"
-              hint="Pick an export file, or paste connection addresses."
+              hint="Pick a file or paste addresses."
             />
           )}
         </div>

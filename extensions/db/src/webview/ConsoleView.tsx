@@ -322,11 +322,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
               )
             ) : (
               !tab.error && (
-                <EmptyState
-                  icon="terminal"
-                  title="No results yet"
-                  hint="Run a statement to see rows here. Multiple statements open separate result tabs."
-                />
+                <EmptyState icon="terminal" title="No results yet" hint="Run a statement to see rows here." />
               )
             )}
           </div>

@@ -95,11 +95,7 @@ export function SearchView({ tab }: { tab: SearchTab }) {
       )}
 
       {!tab.result && !tab.loading && !tab.error && (
-        <EmptyState
-          icon="search"
-          title="Search across the database"
-          hint="Type at least two characters; text, uuid and json columns are scanned table by table."
-        />
+        <EmptyState icon="search" title="Search across the database" hint="Type at least two characters." />
       )}
 
       {tab.result && tab.result.hits.length === 0 && !tab.loading && (

@@ -222,7 +222,7 @@ export function App() {
               <EmptyState
                 icon="terminal"
                 title="No tab open"
-                hint="Pick a table in the explorer, or start with a console."
+                hint="Pick a table or open a console."
                 action={
                   <Button
                     variant="primary"

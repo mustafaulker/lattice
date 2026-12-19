@@ -28,25 +28,25 @@ const ENCRYPTION: { mode: PgSslMode; label: string; hint: string; kinds: DbKind[
   {
     mode: 'disable',
     label: 'Off',
-    hint: 'Traffic and password travel unencrypted. Fine on this computer, not across a network.',
+    hint: 'Not safe across a network.',
     kinds: ['postgres', 'redis'],
   },
   {
     mode: 'prefer',
     label: 'When available',
-    hint: 'Encrypts if the server offers it, and continues without encryption if not.',
+    hint: 'Falls back to no encryption.',
     kinds: ['postgres'],
   },
   {
     mode: 'require',
     label: 'Always',
-    hint: 'Encrypts, but does not check that the server is the right one.',
+    hint: 'Does not verify the server.',
     kinds: ['postgres', 'redis'],
   },
   {
     mode: 'verify-full',
     label: 'Always, and check the server',
-    hint: 'Encrypts and checks the certificate and host name. The safest choice.',
+    hint: 'Verifies the certificate and host name.',
     kinds: ['postgres', 'redis'],
   },
 ];
@@ -192,11 +192,7 @@ export function ConnectionDialog() {
           {!isFile && (
             <Field
               label="Address"
-              hint={
-                addressError
-                  ? 'This address cannot be read. Check it, or fill in the fields below.'
-                  : 'Paste a connection address to fill in the fields below.'
-              }
+              hint={addressError ? 'This address cannot be read.' : 'Fills in the fields below.'}
               error={addressError}
             >
               <TextInput
@@ -223,11 +219,7 @@ export function ConnectionDialog() {
 
           {isFile ? (
             <Section title="Database file">
-              <Field
-                label="File"
-                hint="The file stays where it is. A missing file is never created."
-                error={errors.file}
-              >
+              <Field label="File" hint="The file must exist." error={errors.file}>
                 <div className="db-input-button">
                   <TextInput
                     value={profile.file ?? ''}
@@ -327,9 +319,7 @@ export function ConnectionDialog() {
                 </div>
                 <div className="db-field-hint">
                   <Icon name="lock" size={11} />
-                  {hasPassword
-                    ? 'A password is saved in the system keychain. Leave the field empty to keep it.'
-                    : 'The password is kept in the system keychain, never in settings or files.'}
+                  {hasPassword ? 'Saved. Leave empty to keep it.' : 'Kept in the system keychain.'}
                   {hasPassword && (
                     <button
                       type="button"
@@ -361,7 +351,7 @@ export function ConnectionDialog() {
               </Field>
             )}
             {!isFile && (profile.ssl === 'require' || profile.ssl === 'verify-full') && (
-              <Field label="CA certificate" hint="Only for servers with a certificate of their own.">
+              <Field label="CA certificate" hint="For self-signed servers.">
                 <div className="db-input-button">
                   <TextInput
                     value={profile.sslCaPath ?? ''}
@@ -393,7 +383,7 @@ export function ConnectionDialog() {
               />
               <span>
                 Read-only
-                <small>Blocks every change from this window. Good for production.</small>
+                <small>Blocks every change from this window.</small>
               </span>
             </label>
           </Section>

@@ -141,7 +141,7 @@ export function App() {
         <EmptyState
           icon="git-branch"
           title="No Git repository"
-          hint="Open a folder that contains a Git repository, then reopen the Lattice Git tool window."
+          hint="Open a folder that contains a Git repository."
           action={
             <button
               type="button"

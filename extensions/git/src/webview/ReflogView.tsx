@@ -134,7 +134,7 @@ export function ReflogView() {
           <EmptyState
             icon="history"
             title="No reflog entries"
-            hint="The reflog fills up as you commit, checkout and reset."
+            hint="Commits, checkouts and resets appear here."
           />
         )
       )}
