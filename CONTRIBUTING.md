@@ -10,6 +10,7 @@ npm run verify            # typecheck and unit tests
 npm run format            # format files
 npm run package           # build both VSIX files into dist/
 npm run smoke:host        # load the bundled extensions
+npm run install:local     # build and install into VS Code
 npm run test:integration  # needs Docker
 ```
 
@@ -20,7 +21,7 @@ npm run test:integration  # needs Docker
 3. Run `npm run format:check` and `npm run verify`. For hosts, webviews or build tooling, also run `npm run package` and `npm run smoke:host`.
 4. Open a pull request. `pr-title`, `verify` and `integration` must pass on an up-to-date branch. Only squash merge is enabled.
 
-The title becomes the commit on `main` and decides the release. It follows [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `type(scope): imperative summary`, at most 100 characters, no trailing period.
+The title becomes the commit on `main`, decides the release and, for `feat`, `fix`, `perf` and `revert`, appears in the changelog. Use those types only for changes users notice, and write the title for them. It follows [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `type(scope): imperative summary`, at most 100 characters, no trailing period.
 
 | Type                                                        | Release | Changelog |
 | ----------------------------------------------------------- | ------- | --------- |
