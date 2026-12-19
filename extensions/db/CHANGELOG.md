@@ -6,25 +6,23 @@ Notable changes to Lattice Database, following [Keep a Changelog](https://keepac
 
 ### Added
 
-- SQLite databases.
-- A review of row changes with old and new values before they are saved.
-- Charts for query results, column summaries and figures for server activity.
-- One import window for all clients, files, addresses and pasted text.
-- Open tabs, queries and unsaved row changes return after a restart.
+- SQLite support.
+- Review of row changes before saving.
+- Charts and column summaries.
+- Import from files, addresses and pasted text.
 
 ### Changed
 
-- New connection form that accepts a pasted address.
-- Faster schema diagram and Redis key browser that show relations and folders.
-- New icon and clearer colors in light and high contrast themes.
+- New icon, better light and high contrast themes.
+- Simpler connection form and import.
+- Faster diagram and Redis key browser.
+- Restore tabs, queries and unsaved changes after a restart.
 
 ### Fixed
 
-- Rows and Redis values that changed in the meantime are no longer overwritten.
-- Each console has its own connection, so settings, temporary tables and transactions stay inside it.
-- Line breaks, large numbers and binary values keep their exact value.
-- Scripts with triggers, routines or quoted text are no longer split in the wrong place.
-- Sorting, filtering or closing a table asks before unsaved changes are dropped.
+- Prevent data loss when editing rows and Redis values.
+- Keep settings and transactions inside their console.
+- Split SQL scripts correctly.
 
 ## [0.22.3] - 2026-12-19
 
