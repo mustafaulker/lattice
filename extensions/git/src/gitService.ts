@@ -324,6 +324,12 @@ export class GitService {
       .sort((a, b) => Number(!!b.isCurrent) - Number(!!a.isCurrent) || a.name.localeCompare(b.name));
   }
 
+  /** The `%G?` signature letter. Git starts gpg or ssh for it, so the log does not include it. */
+  async commitSignature(sha: string): Promise<string> {
+    const result = await this.run(['log', '-n', '1', '--format=%G?', assertSha(sha), '--']);
+    return result.stdout.trim() || 'N';
+  }
+
   /** A file as it looked at `sha`; null when the path did not exist there. */
   async fileAtRevision(sha: string, path: string): Promise<string | null> {
     const result = await this.run(['show', `${assertRef(sha)}:${path}`]);
@@ -422,7 +428,7 @@ export class GitService {
     } else {
       args.push(assertRef(params.branch ?? 'HEAD'));
     }
-    args.push('--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%s%x00%b%x00%G?%x1e');
+    args.push('--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%s%x00%b%x1e');
     // Without `--`, a branch named like a folder is ambiguous.
     args.push('--');
     if (params.path) args.push(params.path);
@@ -1944,8 +1950,7 @@ export function parseLog(
   for (const record of raw.split('\x1e')) {
     const normalized = record.replace(/^\n/, '');
     if (!normalized.trim()) continue;
-    const [sha, parents, author, email, authorTime, commitTime, subject, body, signature] =
-      normalized.split('\0');
+    const [sha, parents, author, email, authorTime, commitTime, subject, body] = normalized.split('\0');
     if (!sha) continue;
     const labels = (bySha.get(sha) ?? [])
       .map((ref) => ({ name: ref.name, kind: ref.kind }))
@@ -1961,7 +1966,6 @@ export function parseLog(
       subject: subject ?? '',
       body: (body ?? '').replace(/\n+$/, ''),
       refs: dedupeLabels(labels),
-      ...(signature && signature !== 'N' ? { signature } : {}),
     });
   }
   return commits;

@@ -435,6 +435,8 @@ export class GitPanel {
         return { ok: true };
       case GIT_METHODS.branchesContaining:
         return this.service.branchesContaining(String(p.sha));
+      case GIT_METHODS.commitSignature:
+        return this.service.commitSignature(String(p.sha));
       case GIT_METHODS.resolveRevision:
         return this.service.resolveRevision(String(p.ref ?? ''));
       case GIT_METHODS.openFile: {
@@ -640,6 +642,7 @@ const NON_MUTATION_METHODS = new Set<string>([
   GIT_METHODS.remotes,
   GIT_METHODS.openFile,
   GIT_METHODS.branchesContaining,
+  GIT_METHODS.commitSignature,
   GIT_METHODS.resolveRevision,
   GIT_METHODS.rebasePlan,
   GIT_METHODS.createPatch,

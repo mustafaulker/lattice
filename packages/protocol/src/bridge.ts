@@ -115,6 +115,7 @@ export const GIT_METHODS = {
   remotes: 'git/remotes',
   openFile: 'git/openFile',
   branchesContaining: 'git/branchesContaining',
+  commitSignature: 'git/commitSignature',
   resolveRevision: 'git/resolveRevision',
   fixupCommit: 'git/fixupCommit',
   squashCommits: 'git/squashCommits',

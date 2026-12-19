@@ -95,6 +95,8 @@ interface GitUiState {
   commitFiles: GitCommitFile[];
   /** Branches containing the selected commit, keyed by sha. */
   containing: Record<string, GitContainingBranch[]>;
+  /** Signature letter of commits that were selected, keyed by sha. */
+  signatures: Record<string, string>;
   preview: { path: string; origPath?: string; sha: string; parent?: string } | null;
   previewDiff: FileDiff | null;
   previewLoading: boolean;
@@ -139,6 +141,7 @@ interface GitUiState {
   selectCommit(sha: string, parent?: string): Promise<void>;
   clearCommit(): void;
   loadContaining(sha: string): Promise<void>;
+  loadSignature(sha: string): Promise<void>;
   previewCommitFile(params: { path: string; origPath?: string; sha: string; parent?: string }): Promise<void>;
   closePreview(): void;
   openDiffTab(params: {
@@ -302,6 +305,7 @@ export const useGit = create<GitUiState>((set, get) => ({
   selectedParent: null,
   commitFiles: [],
   containing: {},
+  signatures: {},
   commitFilesLoading: false,
   preview: null,
   previewDiff: null,
@@ -491,6 +495,7 @@ export const useGit = create<GitUiState>((set, get) => ({
       previewError: null,
     });
     void get().loadContaining(sha);
+    void get().loadSignature(sha);
     try {
       const files = await bridge.request<GitCommitFile[]>(GIT_METHODS.commitFiles, {
         sha,
@@ -556,6 +561,15 @@ export const useGit = create<GitUiState>((set, get) => ({
       const branches = await bridge.request<GitContainingBranch[]>(GIT_METHODS.branchesContaining, { sha });
       if (generation !== historyGeneration) return;
       set((state) => ({ containing: { ...state.containing, [sha]: branches } }));
+    } catch {
+      // Leave it uncached so selecting the commit again retries.
+    }
+  },
+  async loadSignature(sha) {
+    if (get().signatures[sha]) return;
+    try {
+      const signature = await bridge.request<string>(GIT_METHODS.commitSignature, { sha });
+      set((state) => ({ signatures: { ...state.signatures, [sha]: signature } }));
     } catch {
       // Leave it uncached so selecting the commit again retries.
     }

@@ -924,6 +924,7 @@ function CommitDetails({
   const selectedParent = useGit((state) => state.selectedParent);
   const repo = useGit((state) => state.repo);
   const containing = useGit((state) => (commit ? state.containing[commit.sha] : undefined)) ?? [];
+  const signature = useGit((state) => (commit ? state.signatures[commit.sha] : undefined));
   const showFilesSpinner = useDelayedFlag(filesLoading);
   const [fileMenu, setFileMenu] = useState<{ x: number; y: number; file: GitCommitFile } | null>(null);
 
@@ -960,13 +961,13 @@ function CommitDetails({
             <RefBadge key={`${ref.kind}:${ref.name}`} ref={ref} />
           ))}
           {currentSha === commit.sha && <span className="git-ref-badge local">current</span>}
-          {commit.signature && commit.signature !== 'N' && (
+          {signature && signature !== 'N' && (
             <span
-              className={`git-ref-badge signature ${commit.signature === 'G' ? 'good' : 'bad'}`}
-              title={SIGNATURE_LABELS[commit.signature] ?? 'Signed commit'}
+              className={`git-ref-badge signature ${signature === 'G' ? 'good' : 'bad'}`}
+              title={SIGNATURE_LABELS[signature] ?? 'Signed commit'}
             >
               <Icon name="lock" size={9} />
-              <span className="git-ref-label">{commit.signature === 'G' ? 'verified' : 'signature'}</span>
+              <span className="git-ref-label">{signature === 'G' ? 'verified' : 'signature'}</span>
             </span>
           )}
           {mine && <span className="git-ref-badge local">you</span>}

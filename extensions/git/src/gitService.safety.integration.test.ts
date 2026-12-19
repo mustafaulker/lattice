@@ -406,5 +406,6 @@ describe('repository state', () => {
     expect(log.commits.map((commit) => commit.subject)).toEqual(['initial']);
     expect((await service.checkout({ ref: log.commits[0]!.sha })).ok).toBe(true);
     expect(await service.getState()).toMatchObject({ detached: true, head: log.commits[0]!.sha });
+    expect(await service.commitSignature(log.commits[0]!.sha)).toBe('N');
   });
 });

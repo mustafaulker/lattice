@@ -45,8 +45,6 @@ export interface GitCommit {
   subject: string;
   body: string;
   refs: GitRefLabel[];
-  /** Raw signature status letter from `%G?`; omitted when the commit is unsigned. */
-  signature?: string;
 }
 
 export interface GitReflogEntry {
