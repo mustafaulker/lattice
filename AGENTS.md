@@ -67,7 +67,7 @@ Every push to `main` (normally a merged PR) runs `.github/workflows/release.yml`
 4. Runs formatting, typecheck, unit and integration tests, packages the VSIX archive, verifies the manifests and generates `SHA256SUMS` and release notes from the changelogs.
 5. Commits `chore(release): <version>` with the `github-actions[bot]` identity, creates the annotated `v<version>` tag, pushes both through the `lattice-release` deploy key stored in the `RELEASE_DEPLOY_KEY` secret, then creates a draft GitHub release, uploads the assets and publishes it as an immutable latest release.
 6. The deploy key is the only bypass actor for the pull-request and status-check ruleset; the ref-protection ruleset (deletion, force pushes, linear history) has no bypass, so the tag ruleset still prevents moving or deleting `v*` tags. A deploy key push triggers a follow-up CI run and a no-op Release run that skips because no commits remain since the new tag.
-7. Starts `.github/workflows/publish-open-vsx.yml`, which publishes the same VSIX files to [Open VSX](https://open-vsx.org) once a maintainer approves the `open-vsx` environment. Agents never approve it. Retry with `gh workflow run publish-open-vsx.yml -f version=<version>`.
+7. Starts `.github/workflows/publish.yml`, which publishes the same VSIX files to [Open VSX](https://open-vsx.org) (Cursor) and the [VS Code Marketplace](https://marketplace.visualstudio.com) once a maintainer approves the `open-vsx` and `vs-marketplace` environments. Agents never approve them. Retry with `gh workflow run publish.yml -f version=<version>`.
 
 Manual major release (maintainers only):
 

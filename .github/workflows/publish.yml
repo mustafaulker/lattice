@@ -1,7 +1,7 @@
-name: Publish to Open VSX
-run-name: Publish ${{ inputs.version }} to Open VSX
+name: Publish extensions
+run-name: Publish ${{ inputs.version }}
 
-# Publishes a GitHub release's VSIX files to Open VSX after approval. Safe to rerun.
+# Publishes a GitHub release's VSIX files to each registry after approval. Safe to rerun.
 on:
   workflow_dispatch:
     inputs:
@@ -15,10 +15,22 @@ permissions:
 
 jobs:
   publish:
+    name: ${{ matrix.registry }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # VS Code Marketplace trusted publishing
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - registry: open-vsx
+            url: https://open-vsx.org/namespace/lattice
+          - registry: vs-marketplace
+            url: https://marketplace.visualstudio.com/publishers/lattice
     environment:
-      name: open-vsx
-      url: https://open-vsx.org/namespace/lattice
+      name: ${{ matrix.registry }}
+      url: ${{ matrix.url }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -41,14 +53,23 @@ jobs:
           cd release
           sha256sum -c --ignore-missing SHA256SUMS
       - name: Publish to Open VSX
+        if: matrix.registry == 'open-vsx'
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
           VERSION: ${{ inputs.version }}
         run: |
           if [ -z "$OVSX_PAT" ]; then
-            echo "::error::The OVSX_PAT secret of the open-vsx environment is not set. Add it, then rerun this workflow for $VERSION."
+            echo "::error::The OVSX_PAT secret of the open-vsx environment is not set."
             exit 1
           fi
           for name in git db; do
             npx --no-install ovsx publish "release/lattice-$name-$VERSION.vsix" --skip-duplicate
+          done
+      - name: Publish to the VS Code Marketplace
+        if: matrix.registry == 'vs-marketplace'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          for name in git db; do
+            npx --no-install vsce publish --oidc --packagePath "release/lattice-$name-$VERSION.vsix" --skip-duplicate
           done

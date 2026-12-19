@@ -88,12 +88,12 @@ gh workflow run release.yml -f bump=major
 
 The same flow runs on `main`, includes all commits since the last release (breaking entries marked `**Breaking:**` in `Changed`), bumps `major.0.0` and publishes the release. It requires at least one commit since the last tag.
 
-### Open VSX
+### Registries
 
-Each release starts [`publish-open-vsx.yml`](.github/workflows/publish-open-vsx.yml), which waits for approval because Cursor users receive the update automatically. Test the release's VSIX files, then approve under **Actions → Publish to Open VSX → Review deployments**. To retry a version:
+Each release starts [`publish.yml`](.github/workflows/publish.yml), which waits for approval because users receive the update automatically. Test the release's VSIX files, then approve Open VSX (Cursor) and the VS Code Marketplace under **Actions → Publish extensions → Review deployments**. To retry a version:
 
 ```bash
-gh workflow run publish-open-vsx.yml -f version=<version>
+gh workflow run publish.yml -f version=<version>
 ```
 
 ### Release rules

@@ -15,7 +15,7 @@ A focused Git tool window for VS Code and Cursor: commit graph, staging, diffs, 
 
 ## Install
 
-In Cursor, install **Lattice Git** from the Extensions view. In VS Code, use **Install from VSIX...** with `lattice-git-0.21.1.vsix` from [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest).
+Install **Lattice Git** from the Extensions view in VS Code or Cursor.
 
 Run **Lattice Git: Open Git Tool Window** (`⌘⌥G` on macOS, `Ctrl+Alt+G` elsewhere).
 
@@ -27,7 +27,7 @@ Run **Lattice Git: Open Git Tool Window** (`⌘⌥G` on macOS, `Ctrl+Alt+G` else
 
 ## Update
 
-Installs from the Extensions view update automatically. After a VSIX install, install each new VSIX or, in Cursor, turn on **Auto Update** on the extension's page.
+Updates are automatic. After a VSIX install, turn on **Auto Update** on the extension's page.
 
 ## Settings
 
