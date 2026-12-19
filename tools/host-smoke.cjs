@@ -88,7 +88,7 @@ class FakeUri {
     this.path = fsPath;
   }
   static file(fsPath) {
-    return new FakeUri(fsPath);
+    return new FakeUri(path.normalize(fsPath));
   }
   static parse(value) {
     return new FakeUri(value);
