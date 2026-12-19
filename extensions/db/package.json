@@ -1,7 +1,7 @@
 {
   "name": "lattice-db",
   "displayName": "Lattice Database",
-  "description": "A focused database tool window for VS Code and Cursor, for PostgreSQL and Redis: catalog browser, SQL console, inline editing and key inspection.",
+  "description": "PostgreSQL and Redis in one tool window: catalog, SQL console, inline editing and key browser.",
   "icon": "media/icon.png",
   "version": "0.22.0",
   "publisher": "lattice",
@@ -95,12 +95,12 @@
           "default": 500,
           "minimum": 10,
           "maximum": 10000,
-          "description": "Rows fetched per result page."
+          "description": "Rows per result page."
         },
         "lattice.db.confirmWrites": {
           "type": "boolean",
           "default": true,
-          "description": "Ask for confirmation before submitting row changes or destructive SQL."
+          "description": "Confirm row changes and destructive SQL."
         },
         "lattice.db.connectTimeoutMs": {
           "type": "number",
@@ -122,51 +122,51 @@
             "roomy"
           ],
           "enumDescriptions": [
-            "Tight rows for small screens.",
-            "Balanced rows that match the editor.",
-            "Airy rows for large displays."
+            "Tight rows.",
+            "Balanced rows.",
+            "Airy rows."
           ],
           "default": "comfortable",
-          "description": "Row height and spacing across the tool window."
+          "description": "Row height and spacing."
         },
         "lattice.db.ui.typeScale": {
           "type": "number",
           "default": 1,
           "minimum": 0.85,
           "maximum": 1.4,
-          "description": "Multiplies every text size. 1 keeps the editor's base size."
+          "description": "Text size multiplier."
         },
         "lattice.db.ui.radius": {
           "type": "number",
           "default": 6,
           "minimum": 0,
           "maximum": 12,
-          "description": "Corner radius for buttons, inputs, menus and cards, in pixels."
+          "description": "Corner radius in pixels."
         },
         "lattice.db.ui.motion": {
           "type": "boolean",
           "default": true,
-          "description": "Animate hover and selection transitions."
+          "description": "Animate hover and selection."
         },
         "lattice.db.ui.fontFamily": {
           "type": "string",
           "default": "",
-          "description": "UI font family. Leave empty to inherit the editor's UI font from the theme."
+          "description": "UI font. Empty uses the editor's font."
         },
         "lattice.db.ui.accent": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Custom accent colour as `#rgb` or `#rrggbb`. Empty inherits the editor theme's focus colour."
+          "markdownDescription": "Accent colour as `#rgb` or `#rrggbb`. Empty uses the theme's."
         },
         "lattice.db.ui.zebra": {
           "type": "boolean",
           "default": false,
-          "description": "Stripe alternating rows in result and table grids."
+          "description": "Stripe alternating rows."
         },
         "lattice.db.ui.monoValues": {
           "type": "boolean",
           "default": true,
-          "description": "Render table values in the editor font instead of the UI font."
+          "description": "Show table values in the editor font."
         }
       }
     }

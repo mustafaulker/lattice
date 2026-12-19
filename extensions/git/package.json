@@ -1,7 +1,7 @@
 {
   "name": "lattice-git",
   "displayName": "Lattice Git",
-  "description": "A focused Git tool window for VS Code and Cursor: commit graph, hunk staging, side-by-side diffs, branches, blame and history.",
+  "description": "Commit graph, staging, diffs, branches, blame and history in one tool window.",
   "icon": "media/icon.png",
   "version": "0.22.0",
   "publisher": "lattice",
@@ -42,7 +42,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "Lattice Git executes repository git commands and hooks, which require a trusted workspace."
+      "description": "Lattice Git runs repository Git commands and hooks."
     },
     "virtualWorkspaces": false
   },
@@ -105,17 +105,17 @@
           "default": 2000,
           "minimum": 100,
           "maximum": 20000,
-          "description": "Maximum number of commits loaded into the log."
+          "description": "Maximum number of commits in the log."
         },
         "lattice.git.confirmDestructive": {
           "type": "boolean",
           "default": true,
-          "description": "Ask for confirmation before destructive operations such as discard, reset --hard, delete branch or force push."
+          "description": "Confirm destructive operations such as discard, hard reset, branch deletion and force push."
         },
         "lattice.git.autoRefresh": {
           "type": "boolean",
           "default": true,
-          "description": "Refresh the tool window when files or refs change."
+          "description": "Refresh when files or refs change."
         },
         "lattice.git.autoFetch": {
           "type": "string",
@@ -125,24 +125,24 @@
             "all"
           ],
           "enumDescriptions": [
-            "Turn automatic fetching off.",
-            "Fetch the current branch's remote, falling back to origin or the first remote.",
-            "Fetch every configured remote."
+            "Off.",
+            "The current branch's remote, else origin or the first remote.",
+            "Every remote."
           ],
           "default": "default",
-          "description": "Fetch remote changes in the background while the window is focused and idle. The Fetch menu in the tool window changes this without opening Settings."
+          "description": "Fetch in the background while the window is focused and idle."
         },
         "lattice.git.autoFetchInterval": {
           "type": "number",
           "default": 180,
           "minimum": 15,
           "maximum": 86400,
-          "description": "Seconds between automatic fetches while the window is focused. The Fetch menu offers common presets; set this property for a custom interval."
+          "description": "Seconds between automatic fetches."
         },
         "lattice.git.autoFetchPrune": {
           "type": "boolean",
           "default": true,
-          "description": "Pass --prune to automatic fetches so remote-tracking branches deleted on the remote are removed locally."
+          "description": "Remove remote-tracking branches deleted on the remote."
         },
         "lattice.git.autoFetchTags": {
           "type": "string",
@@ -152,12 +152,12 @@
             "none"
           ],
           "enumDescriptions": [
-            "Follow tags reachable from fetched commits (Git's default).",
-            "Fetch every tag with --tags.",
-            "Skip tags with --no-tags."
+            "Tags reachable from fetched commits.",
+            "Every tag.",
+            "No tags."
           ],
           "default": "auto",
-          "description": "How automatic fetches handle tags."
+          "description": "Tags to fetch automatically."
         },
         "lattice.git.pullMode": {
           "type": "string",
@@ -167,12 +167,12 @@
             "ff-only"
           ],
           "default": "merge",
-          "description": "Default strategy used by the Pull action."
+          "description": "Default pull strategy."
         },
         "lattice.git.runHooks": {
           "type": "boolean",
           "default": true,
-          "description": "Run Git hooks (pre-commit, commit-msg, ...) when committing from Lattice Git. Uncheck Run hooks in the commit panel to skip them once."
+          "description": "Run Git hooks when committing."
         },
         "lattice.git.ui.density": {
           "type": "string",
@@ -182,31 +182,31 @@
             "roomy"
           ],
           "enumDescriptions": [
-            "Tight rows for small screens.",
-            "Balanced rows that match the editor.",
-            "Airy rows for large displays."
+            "Tight rows.",
+            "Balanced rows.",
+            "Airy rows."
           ],
           "default": "comfortable",
-          "description": "Row height and spacing across the tool window."
+          "description": "Row height and spacing."
         },
         "lattice.git.ui.typeScale": {
           "type": "number",
           "default": 1,
           "minimum": 0.85,
           "maximum": 1.4,
-          "description": "Multiplies every text size. 1 keeps the editor's base size."
+          "description": "Text size multiplier."
         },
         "lattice.git.ui.radius": {
           "type": "number",
           "default": 6,
           "minimum": 0,
           "maximum": 12,
-          "description": "Corner radius for buttons, inputs, menus and cards, in pixels."
+          "description": "Corner radius in pixels."
         },
         "lattice.git.ui.motion": {
           "type": "boolean",
           "default": true,
-          "description": "Animate hover and selection transitions."
+          "description": "Animate hover and selection."
         },
         "lattice.git.statusBar": {
           "type": "string",
@@ -216,37 +216,37 @@
             "off"
           ],
           "enumDescriptions": [
-            "Show a compact Lattice button; the editor already shows the branch.",
-            "Show branch, ahead and behind counts in the status bar.",
-            "Hide the status bar item."
+            "Lattice button.",
+            "Branch with ahead and behind counts.",
+            "Hidden."
           ],
           "default": "launcher",
-          "description": "What the Lattice Git status bar item shows."
+          "description": "Status bar item."
         },
         "lattice.git.ui.fontFamily": {
           "type": "string",
           "default": "",
-          "description": "UI font family. Leave empty to inherit the editor's UI font from the theme."
+          "description": "UI font. Empty uses the editor's font."
         },
         "lattice.git.ui.accent": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Custom accent colour as `#rgb` or `#rrggbb`. Empty inherits the editor theme's focus colour."
+          "markdownDescription": "Accent colour as `#rgb` or `#rrggbb`. Empty uses the theme's."
         },
         "lattice.git.ui.zebra": {
           "type": "boolean",
           "default": false,
-          "description": "Stripe alternating rows in file lists."
+          "description": "Stripe alternating rows."
         },
         "lattice.git.ui.monoValues": {
           "type": "boolean",
           "default": true,
-          "description": "Render hashes and paths in the editor font."
+          "description": "Show hashes and paths in the editor font."
         },
         "lattice.git.ui.relativeDates": {
           "type": "boolean",
           "default": true,
-          "description": "Show relative dates such as \"2h ago\" instead of absolute timestamps."
+          "description": "Show dates such as \"2h ago\"."
         }
       }
     }

@@ -2,7 +2,7 @@
   "name": "lattice",
   "version": "0.22.0",
   "private": true,
-  "description": "Lattice \u2014 Git and database tool windows for Cursor and VS Code.",
+  "description": "Git and database tool windows for VS Code.",
   "homepage": "https://github.com/mustafaulker/lattice#readme",
   "bugs": {
     "url": "https://github.com/mustafaulker/lattice/issues"
