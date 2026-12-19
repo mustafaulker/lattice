@@ -6,12 +6,11 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
 } from 'react';
-import type { GitCommit, GitCommitFile, GitRebasePlan, GitRefLabel } from '@lattice/protocol';
+import type { GitCommit, GitCommitFile, GitRefLabel } from '@lattice/protocol';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   Button,
   Checkbox,
-  ContextMenu,
   EmptyState,
   Icon,
   IconButton,
@@ -25,11 +24,11 @@ import {
   type MenuEntry,
 } from '@lattice/ui/core';
 import { layoutGraph } from '@lattice/protocol';
-import { useGit, type GitLogFilter } from './store';
+import { useGit, type GitFilterDraft, type GitLogFilter } from './store';
 import { CommitGraph, graphWidth } from './CommitGraph';
 import { DiffView } from './DiffView';
 import { RefsPane } from './RefsPane';
-import { RebaseDialog } from './RebaseDialog';
+import { RowCheckbox, isMenuKey, openMenuAt, useMenu, useRowList } from './rowList';
 import { useMultiSelect } from './selection';
 import { absoluteTime, dirPrefix, displayTime, fileName, shortSha, statusFromDiff } from './format';
 
@@ -42,6 +41,9 @@ const SIGNATURE_LABELS: Record<string, string> = {
   R: 'revoked key',
   E: 'missing key',
 };
+
+/** Pause after an arrow key before the commit's details load. */
+const KEYBOARD_DELAY = 150;
 
 interface SearchOptions {
   regex: boolean;
@@ -77,6 +79,11 @@ function commitMatcher(raw: string, options: SearchOptions): ((commit: GitCommit
     ].some((field) => (options.matchCase ? field : field.toLowerCase()).includes(needle));
 }
 
+/** DOM id of a commit row, so the focused list can point at it. */
+function rowId(sha: string): string {
+  return `commit-${sha}`;
+}
+
 function extraFilterCount(filter: GitLogFilter): number {
   return (
     [filter.author, filter.since, filter.until, filter.path].filter((value) => value.trim()).length +
@@ -94,8 +101,8 @@ export function LogView() {
   const hasMore = useGit((state) => state.hasMore);
   const selectedSha = useGit((state) => state.selectedSha);
   const changesCount = useGit((state) => state.repo?.entries.length ?? 0);
-  const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
+  const search = useGit((state) => state.logSearch);
+  const [query, setQuery] = useState(search);
   const [searchOptions, setSearchOptions] = usePersistentState<SearchOptions>(
     'lattice.git.logSearchOptions',
     {
@@ -104,8 +111,8 @@ export function LogView() {
     },
   );
   const [filtersOpen, setFiltersOpen] = usePersistentState<boolean>('lattice.git.logFiltersOpen', false);
-  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null);
-  const [rebasePlan, setRebasePlan] = useState<GitRebasePlan | null>(null);
+  const { menu, openMenu } = useMenu();
+  const rebasePlan = useGit((state) => state.rebasePlan);
   const scrollRef = useRef<HTMLDivElement>(null);
   const multi = useMultiSelect();
 
@@ -168,17 +175,6 @@ export function LogView() {
       );
   };
 
-  const openRebase = async (commit: GitCommit) => {
-    const state = useGit.getState();
-    const plan = await state.rebasePlan(commit.parents[0] ? { base: commit.parents[0] } : { root: true });
-    if (!plan) return;
-    if (plan.commits.length === 0) {
-      state.toast('warning', 'There are no local commits to rebase from here.');
-      return;
-    }
-    setRebasePlan(plan);
-  };
-
   const goToCommit = async () => {
     const value = await useGit.getState().input('Go to commit (hash, branch or tag)', '');
     if (!value?.trim()) return;
@@ -231,7 +227,8 @@ export function LogView() {
     {
       label: 'Interactive Rebase from Here…',
       icon: 'git-merge',
-      onSelect: () => void openRebase(commit),
+      onSelect: () =>
+        void useGit.getState().openRebase(commit.parents[0] ? { base: commit.parents[0] } : { root: true }),
     },
     { separator: true },
     {
@@ -352,7 +349,7 @@ export function LogView() {
   // Cmd/Ctrl+A selects everything visible and Cmd/Ctrl+C copies the hashes.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (preview || rebasePlan) return;
+      if (event.defaultPrevented || preview || rebasePlan) return;
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -409,7 +406,9 @@ export function LogView() {
           multi.setAnchor(nextSha);
         }
         virtualizer.scrollToIndex(nextIndex, { align: 'auto' });
-        if (nextSha !== selectedSha) void useGit.getState().selectCommit(nextSha);
+        if (nextSha !== selectedSha) {
+          void useGit.getState().selectCommit(nextSha, undefined, KEYBOARD_DELAY);
+        }
         return;
       }
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -435,7 +434,7 @@ export function LogView() {
         multi.clear();
         multi.setAnchor(targetSha);
         virtualizer.scrollToIndex(targetIndex, { align: 'auto' });
-        void useGit.getState().selectCommit(targetSha);
+        void useGit.getState().selectCommit(targetSha, undefined, KEYBOARD_DELAY);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -452,6 +451,18 @@ export function LogView() {
     log,
     searchOptions,
   ]);
+
+  // Arrow keys work in the whole tab; these act on the selected commit.
+  const onListKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.target !== event.currentTarget || !selectedSha) return;
+    if (event.key === ' ') multi.toggle(selectedSha);
+    else if (event.key === 'Enter') document.querySelector<HTMLElement>('.git-files [data-row]')?.focus();
+    else if (isMenuKey(event)) {
+      const row = document.getElementById(rowId(selectedSha));
+      if (row) openMenuAt(row);
+    } else return;
+    event.preventDefault();
+  };
 
   const nothingToPush =
     filter.unpushed && !search.trim() && filterBadge === 0 && !filter.all && !!repo.upstream;
@@ -510,7 +521,7 @@ export function LogView() {
                 <div className="git-log-toolbar">
                   <SearchInput
                     value={search}
-                    onChange={setSearch}
+                    onChange={(value) => useGit.getState().setText('logSearch', value)}
                     placeholder="Search commits, authors, hashes"
                   />
                   <button
@@ -593,7 +604,11 @@ export function LogView() {
                   onClick={() => useGit.getState().activateTab('changes')}
                   role="button"
                   tabIndex={0}
-                  onKeyDown={(event) => event.key === 'Enter' && useGit.getState().activateTab('changes')}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter' && event.key !== ' ') return;
+                    event.preventDefault();
+                    useGit.getState().activateTab('changes');
+                  }}
                 >
                   <span className="git-log-check-cell" />
                   <span className="graph-space" style={{ width: laneWidth }} />
@@ -618,7 +633,16 @@ export function LogView() {
                   <span className="head-author">Author</span>
                   <span className="head-date">Date</span>
                 </div>
-                <div className="git-log-scroll" ref={scrollRef}>
+                <div
+                  className="git-log-scroll"
+                  ref={scrollRef}
+                  tabIndex={0}
+                  role="listbox"
+                  aria-label="Commits"
+                  aria-multiselectable="true"
+                  aria-activedescendant={selectedSha ? rowId(selectedSha) : undefined}
+                  onKeyDown={onListKeyDown}
+                >
                   {visible.length === 0 && !loading ? (
                     nothingToPush ? (
                       <EmptyState
@@ -657,6 +681,9 @@ export function LogView() {
                         return (
                           <div
                             key={commit.sha}
+                            id={rowId(commit.sha)}
+                            role="option"
+                            aria-selected={checked || selectedSha === commit.sha}
                             className={`git-log-row ${selectedSha === commit.sha ? 'selected' : ''} ${
                               currentSha === commit.sha ? 'current' : ''
                             } ${checked ? 'checked' : ''} ${mine ? 'mine' : ''}`}
@@ -672,16 +699,12 @@ export function LogView() {
                             onContextMenu={(event) => {
                               event.preventDefault();
                               if (multi.count > 0 && multi.isSelected(commit.sha)) {
-                                setMenu({
-                                  x: event.clientX,
-                                  y: event.clientY,
-                                  entries: multiEntries(multi.orderedSelected(ordered)),
-                                });
+                                openMenu(event, multiEntries(multi.orderedSelected(ordered)));
                                 return;
                               }
                               if (multi.count > 0) multi.clear();
                               void useGit.getState().selectCommit(commit.sha);
-                              setMenu({ x: event.clientX, y: event.clientY, entries: commitEntries(commit) });
+                              openMenu(event, commitEntries(commit));
                             }}
                           >
                             <span
@@ -689,9 +712,9 @@ export function LogView() {
                               onClick={(event) => event.stopPropagation()}
                               onDoubleClick={(event) => event.stopPropagation()}
                             >
-                              <Checkbox
+                              <RowCheckbox
                                 checked={checked}
-                                onChange={(_next, event) => {
+                                onChange={(event) => {
                                   if (event.shiftKey) multi.rangeTo(commit.sha, ordered);
                                   else multi.toggle(commit.sha);
                                 }}
@@ -759,28 +782,18 @@ export function LogView() {
             <CommitDetails
               commit={selected}
               currentSha={currentSha}
-              onMenu={(event, entries) => setMenu({ x: event.clientX, y: event.clientY, entries })}
+              onMenu={openMenu}
               menuEntries={selected ? commitEntries(selected) : []}
             />
           </div>
         }
       />
-      {menu && <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
-      {rebasePlan && (
-        <RebaseDialog
-          plan={rebasePlan}
-          onClose={() => setRebasePlan(null)}
-          onSubmit={async (params) => {
-            await useGit.getState().interactiveRebase(params);
-            setRebasePlan(null);
-          }}
-        />
-      )}
+      {menu}
     </>
   );
 }
 
-function filterDraft(filter: GitLogFilter) {
+function filterFields(filter: GitLogFilter): GitFilterDraft {
   return {
     author: filter.author,
     since: filter.since,
@@ -801,19 +814,8 @@ function LogFilterBar({
   onApply: (patch: Partial<GitLogFilter>) => void;
   onClear: () => void;
 }) {
-  const [draft, setDraft] = useState(() => filterDraft(filter));
-  useEffect(() => {
-    setDraft(filterDraft(filter));
-    // oxlint-disable-next-line react/exhaustive-deps -- the filter object is new on every render
-  }, [
-    filter.author,
-    filter.since,
-    filter.until,
-    filter.path,
-    filter.firstParent,
-    filter.noMerges,
-    filter.sort,
-  ]);
+  const draft = useGit((state) => state.filterDraft) ?? filterFields(filter);
+  const setDraft = useGit.getState().setFilterDraft;
 
   const apply = () => onApply(draft);
   const onKeyDown = (event: ReactKeyboardEvent) => {
@@ -924,8 +926,10 @@ function CommitDetails({
   const selectedParent = useGit((state) => state.selectedParent);
   const repo = useGit((state) => state.repo);
   const containing = useGit((state) => (commit ? state.containing[commit.sha] : undefined)) ?? [];
+  const signature = useGit((state) => (commit ? state.signatures[commit.sha] : undefined));
   const showFilesSpinner = useDelayedFlag(filesLoading);
-  const [fileMenu, setFileMenu] = useState<{ x: number; y: number; file: GitCommitFile } | null>(null);
+  const { menu, openMenu } = useMenu();
+  const list = useRowList();
 
   if (!commit) {
     return (
@@ -951,6 +955,90 @@ function CommitDetails({
       parent,
     });
 
+  const fileEntries = (file: GitCommitFile): MenuEntry[] => [
+    {
+      label: 'Preview Diff',
+      icon: 'file-diff',
+      onSelect: () => previewFile(file),
+    },
+    {
+      label: 'Open Diff in New Tab',
+      icon: 'external',
+      onSelect: () =>
+        void useGit.getState().openDiffTab({
+          path: file.path,
+          origPath: file.origPath,
+          scope: 'commit',
+          sha: commit.sha,
+          parent,
+        }),
+    },
+    {
+      label: 'Open File',
+      icon: 'file',
+      onSelect: () => void useGit.getState().openInEditor(file.path, commit.sha),
+    },
+    {
+      label: 'Open Revision (Read-Only)',
+      icon: 'lock',
+      onSelect: () => void useGit.getState().openInEditor(file.path, commit.sha, true),
+    },
+    { separator: true },
+    {
+      label: 'Cherry-pick File Changes',
+      icon: 'copy',
+      onSelect: () => void useGit.getState().cherryPickFile(commit.sha, file.path, file.origPath),
+    },
+    {
+      label: 'Revert File Changes',
+      icon: 'discard',
+      onSelect: () => void useGit.getState().revertFile(commit.sha, file.path, file.origPath),
+    },
+    {
+      label: 'Copy Patch for File',
+      icon: 'copy',
+      onSelect: () =>
+        void useGit.getState().createPatch(
+          {
+            scope: 'commit',
+            sha: commit.sha,
+            paths: [{ path: file.path, origPath: file.origPath }],
+          },
+          'copy',
+        ),
+    },
+    {
+      label: 'Save Patch for File…',
+      icon: 'save',
+      onSelect: () =>
+        void useGit.getState().createPatch(
+          {
+            scope: 'commit',
+            sha: commit.sha,
+            paths: [{ path: file.path, origPath: file.origPath }],
+          },
+          'save',
+        ),
+    },
+    { separator: true },
+    {
+      label: 'File History',
+      icon: 'history',
+      onSelect: () => void useGit.getState().handleOpenView({ kind: 'history', path: file.path }),
+    },
+    {
+      label: 'Blame File',
+      icon: 'user',
+      onSelect: () => void useGit.getState().handleOpenView({ kind: 'blame', path: file.path }),
+    },
+    { separator: true },
+    {
+      label: 'Copy Path',
+      icon: 'copy',
+      onSelect: () => void useGit.getState().copy(file.path),
+    },
+  ];
+
   return (
     <aside className="git-details">
       <div className="git-details-head">
@@ -960,13 +1048,13 @@ function CommitDetails({
             <RefBadge key={`${ref.kind}:${ref.name}`} ref={ref} />
           ))}
           {currentSha === commit.sha && <span className="git-ref-badge local">current</span>}
-          {commit.signature && commit.signature !== 'N' && (
+          {signature && signature !== 'N' && (
             <span
-              className={`git-ref-badge signature ${commit.signature === 'G' ? 'good' : 'bad'}`}
-              title={SIGNATURE_LABELS[commit.signature] ?? 'Signed commit'}
+              className={`git-ref-badge signature ${signature === 'G' ? 'good' : 'bad'}`}
+              title={SIGNATURE_LABELS[signature] ?? 'Signed commit'}
             >
               <Icon name="lock" size={9} />
-              <span className="git-ref-label">{commit.signature === 'G' ? 'verified' : 'signature'}</span>
+              <span className="git-ref-label">{signature === 'G' ? 'verified' : 'signature'}</span>
             </span>
           )}
           {mine && <span className="git-ref-badge local">you</span>}
@@ -1094,16 +1182,17 @@ function CommitDetails({
         </span>
         {showFilesSpinner && <span className="lat-spinner small" />}
       </div>
-      <div className="git-files">
+      <div className="git-files" {...list}>
         {files.map((file) => (
           <div
             key={`${file.path}:${file.origPath ?? ''}`}
+            data-row={file.path}
+            tabIndex={file === files[0] ? 0 : -1}
             className="git-file-row"
             onClick={() => previewFile(file)}
             onDoubleClick={() => void useGit.getState().openInEditor(file.path, commit.sha)}
             onContextMenu={(event) => {
-              event.preventDefault();
-              setFileMenu({ x: event.clientX, y: event.clientY, file });
+              openMenu(event, fileEntries(file));
             }}
             title={file.path}
           >
@@ -1119,100 +1208,7 @@ function CommitDetails({
           </div>
         ))}
       </div>
-      {fileMenu && (
-        <ContextMenu
-          x={fileMenu.x}
-          y={fileMenu.y}
-          entries={[
-            {
-              label: 'Preview Diff',
-              icon: 'file-diff',
-              onSelect: () => previewFile(fileMenu.file),
-            },
-            {
-              label: 'Open Diff in New Tab',
-              icon: 'external',
-              onSelect: () =>
-                void useGit.getState().openDiffTab({
-                  path: fileMenu.file.path,
-                  origPath: fileMenu.file.origPath,
-                  scope: 'commit',
-                  sha: commit.sha,
-                  parent,
-                }),
-            },
-            {
-              label: 'Open File',
-              icon: 'file',
-              onSelect: () => void useGit.getState().openInEditor(fileMenu.file.path, commit.sha),
-            },
-            {
-              label: 'Open Revision (Read-Only)',
-              icon: 'lock',
-              onSelect: () => void useGit.getState().openInEditor(fileMenu.file.path, commit.sha, true),
-            },
-            { separator: true },
-            {
-              label: 'Cherry-pick File Changes',
-              icon: 'copy',
-              onSelect: () =>
-                void useGit.getState().cherryPickFile(commit.sha, fileMenu.file.path, fileMenu.file.origPath),
-            },
-            {
-              label: 'Revert File Changes',
-              icon: 'discard',
-              onSelect: () =>
-                void useGit.getState().revertFile(commit.sha, fileMenu.file.path, fileMenu.file.origPath),
-            },
-            {
-              label: 'Copy Patch for File',
-              icon: 'copy',
-              onSelect: () =>
-                void useGit.getState().createPatch(
-                  {
-                    scope: 'commit',
-                    sha: commit.sha,
-                    paths: [{ path: fileMenu.file.path, origPath: fileMenu.file.origPath }],
-                  },
-                  'copy',
-                ),
-            },
-            {
-              label: 'Save Patch for File…',
-              icon: 'save',
-              onSelect: () =>
-                void useGit.getState().createPatch(
-                  {
-                    scope: 'commit',
-                    sha: commit.sha,
-                    paths: [{ path: fileMenu.file.path, origPath: fileMenu.file.origPath }],
-                  },
-                  'save',
-                ),
-            },
-            { separator: true },
-            {
-              label: 'File History',
-              icon: 'history',
-              onSelect: () =>
-                void useGit.getState().handleOpenView({ kind: 'history', path: fileMenu.file.path }),
-            },
-            {
-              label: 'Blame File',
-              icon: 'user',
-              onSelect: () =>
-                void useGit.getState().handleOpenView({ kind: 'blame', path: fileMenu.file.path }),
-            },
-            { separator: true },
-            {
-              label: 'Copy Path',
-              icon: 'copy',
-              onSelect: () => void useGit.getState().copy(fileMenu.file.path),
-            },
-          ]}
-          onClose={() => setFileMenu(null)}
-        />
-      )}
+      {menu}
     </aside>
   );
 }

@@ -805,6 +805,7 @@
 }
 
 .git-change-row:hover .row-actions,
+.git-change-row:focus-within .row-actions,
 .git-change-row.selected .row-actions {
   opacity: 1;
 }
@@ -1031,10 +1032,6 @@
   padding-right: var(--lat-space-5);
 }
 
-.git-hunk {
-  border-bottom: 1px solid var(--lat-hairline);
-}
-
 /* Only the unified view scrolls sideways. Its single grid column is as wide as
    the widest hunk, so a short hunk's tint still covers the scrolled area. */
 .git-diff-body.unified {
@@ -1068,7 +1065,7 @@
   font-size: var(--lat-mono-meta);
 }
 
-.git-hunk:first-child .git-hunk-head {
+.git-hunk-head.first {
   border-top: 0;
 }
 
@@ -1989,6 +1986,13 @@
 .git-history-row {
   user-select: none;
 }
+
+/* Rows fill their list, so the focus ring goes inside. */
+[data-row]:focus-visible,
+.git-log-scroll:focus-visible {
+  outline-offset: -2px;
+}
+
 .git-log-check-cell,
 .git-change-check {
   display: flex;
@@ -2136,6 +2140,11 @@
 }
 
 /* ── Interactive rebase dialog ── */
+/* Groups the window below the dialog, which is inert while the dialog is open. */
+.git-window {
+  display: contents;
+}
+
 .git-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -2360,6 +2369,7 @@
 }
 
 .git-ref-row:hover .git-ref-star,
+.git-ref-row:focus-within .git-ref-star,
 .git-ref-row.checked .git-ref-star,
 .git-ref-star.on {
   opacity: 1;

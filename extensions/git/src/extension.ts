@@ -144,24 +144,26 @@ class GitExtension {
   }
 
   async refresh(): Promise<void> {
-    await this.refreshStatus();
-    if (GitPanel.current) await GitPanel.current.sendState();
+    const state = await this.refreshStatus();
+    if (GitPanel.current) await GitPanel.current.sendState(state);
   }
 
-  private async refreshStatus(state?: GitRepoState): Promise<void> {
+  private async refreshStatus(): Promise<GitRepoState | undefined> {
     try {
       const service = await this.ensureService();
       if (!service) {
         this.statusBar.hide();
-        return;
+        return undefined;
       }
-      const repo = state ?? (await service.getState());
+      const repo = await service.getState();
       this.lastState = repo;
       this.renderStatus(repo);
+      return repo;
     } catch {
       // A locked index or a transient git failure must not blink the item off;
       // keep the last rendered status until a refresh succeeds.
       if (!this.watchingRoot) this.statusBar.hide();
+      return undefined;
     }
   }
 

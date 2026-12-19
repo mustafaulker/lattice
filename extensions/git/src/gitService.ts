@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ExecFileException } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -63,9 +63,14 @@ import type {
 import { buildLinePatch, buildPatch, parseUnifiedDiff, unquotePath } from '@lattice/protocol';
 
 interface GitRunOptions {
-  input?: string;
+  input?: string | Buffer;
+  /** Milliseconds; 0 waits for as long as the command needs. */
   timeout?: number;
   env?: Record<string, string>;
+  /** Settings for this command only, as `key=value`. */
+  config?: string[];
+  /** `latin1` keeps every byte of files that are not UTF-8. Defaults to `utf8`. */
+  encoding?: 'utf8' | 'latin1';
   /** Log this command to the Git console even when it is normally quiet. */
   forceLog?: boolean;
   /** Hide this command from the Git console even when it normally logs. */
@@ -85,12 +90,13 @@ export interface GitFetchOptions {
 }
 
 const REF_FORMAT =
-  '%(refname)%00%(objectname)%00%(*objectname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track)%00%(subject)%00%(authoremail:trim)';
+  '%(refname)%00%(objectname)%00%(*objectname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track)%00%(subject)%00%(authoremail)';
 
 const LOGGED_COMMANDS = new Set([
   'add',
   'restore',
   'rm',
+  'clean',
   'reset',
   'apply',
   'commit',
@@ -109,6 +115,33 @@ const LOGGED_COMMANDS = new Set([
   'worktree',
   'remote',
 ]);
+
+/** Commands that write the working tree or the index. Stopping one halfway leaves files half updated. */
+const UNLIMITED_COMMANDS = new Set([
+  'add',
+  'apply',
+  'checkout',
+  'cherry-pick',
+  'clean',
+  'commit',
+  'merge',
+  'pull',
+  'rebase',
+  'reset',
+  'restore',
+  'revert',
+  'rm',
+  'stash',
+  'switch',
+  'worktree',
+]);
+
+const READ_TIMEOUT_MS = 45_000;
+
+/** Fixed `a/` and `b/` prefixes, because hunks are applied again and users can configure others. */
+const PATCH_FORMAT = ['--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/'];
+
+const STALE_SELECTION = 'This file changed after its diff was loaded. Review the new diff and select again.';
 
 /** Commands worth showing in the Git console: mutations and user-visible operations. */
 function shouldLogCommand(args: string[]): boolean {
@@ -184,18 +217,22 @@ export class GitError extends Error {
   }
 }
 
+const SHA_PATTERN = /^[0-9a-f]{4,40}$/i;
+
 const REBASE_ACTIONS = new Set<string>(['pick', 'reword', 'squash', 'fixup', 'drop']);
 
 const GIT_PREFIX = ['-c', 'core.quotePath=false', '-c', 'color.ui=false'];
 const BASE_ENV = {
   ...process.env,
   GIT_TERMINAL_PROMPT: '0',
+  // `git status` would otherwise lock and rewrite the index, which the watcher reports as a change.
+  GIT_OPTIONAL_LOCKS: '0',
 };
 
 export class GitService {
   readonly consoleEntries: GitConsoleEntry[] = [];
   private consoleSequence = 0;
-  private rebaseHelper: { dir: string; env: Record<string, string> } | null = null;
+  private rebaseHelper: { dir: string; env: Record<string, string>; config: string[] } | null = null;
 
   constructor(readonly root: string) {}
 
@@ -211,7 +248,10 @@ export class GitService {
     const tokens = tokenizeGitCommand(commandLine.trim());
     if (tokens[0] === 'git') tokens.shift();
     if (tokens.length === 0) throw new GitError('Enter a git command.', '', 'git');
-    const result = await this.run(tokens, { timeout: 120_000, forceLog: true });
+    const result = await this.run(tokens, {
+      ...(UNLIMITED_COMMANDS.has(tokens[0]!) ? {} : { timeout: 120_000 }),
+      forceLog: true,
+    });
     const entry = this.consoleEntries.at(-1);
     if (entry) return entry;
     return this.recordConsole(tokens, result, 0);
@@ -227,7 +267,9 @@ export class GitService {
 
   async run(args: string[], options: GitRunOptions = {}): Promise<GitCommandResult> {
     const started = Date.now();
-    const result = await execGit(this.root, [...GIT_PREFIX, ...args], options);
+    const config = (options.config ?? []).flatMap((entry) => ['-c', entry]);
+    const timeout = options.timeout ?? (UNLIMITED_COMMANDS.has(args[0] ?? '') ? 0 : READ_TIMEOUT_MS);
+    const result = await execGit(this.root, [...GIT_PREFIX, ...config, ...args], { ...options, timeout });
     if (!options.quiet && (options.forceLog || shouldLogCommand(args))) {
       this.recordConsole(args, result, Date.now() - started);
     }
@@ -282,6 +324,12 @@ export class GitService {
       .sort((a, b) => Number(!!b.isCurrent) - Number(!!a.isCurrent) || a.name.localeCompare(b.name));
   }
 
+  /** The `%G?` signature letter. Git starts gpg or ssh for it, so the log does not include it. */
+  async commitSignature(sha: string): Promise<string> {
+    const result = await this.run(['log', '-n', '1', '--format=%G?', assertSha(sha), '--']);
+    return result.stdout.trim() || 'N';
+  }
+
   /** A file as it looked at `sha`; null when the path did not exist there. */
   async fileAtRevision(sha: string, path: string): Promise<string | null> {
     const result = await this.run(['show', `${assertRef(sha)}:${path}`]);
@@ -300,6 +348,9 @@ export class GitService {
       this.readCommitTemplate(),
     ]);
 
+    if (status.code !== 0) {
+      throw new GitError('Could not read the repository status.', status.stderr, 'git status');
+    }
     const parsed = parseStatusV2(status.stdout);
     const refs = parseRefs(refsRaw.stdout);
     const remotes = parseRemotes(remotesRaw.stdout);
@@ -349,7 +400,7 @@ export class GitService {
     const result = await this.run(['rev-parse', '--verify', '--quiet', `${value}^{commit}`]);
     if (result.code !== 0) return null;
     const sha = result.stdout.trim();
-    return /^[0-9a-f]{4,40}$/i.test(sha) ? sha : null;
+    return SHA_PATTERN.test(sha) ? sha : null;
   }
 
   async getLog(params: GitLogParams): Promise<GitLogResult> {
@@ -377,8 +428,10 @@ export class GitService {
     } else {
       args.push(assertRef(params.branch ?? 'HEAD'));
     }
-    args.push('--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%s%x00%b%x00%G?%x1e');
-    if (params.path) args.push('--', params.path);
+    args.push('--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%ct%x00%s%x00%b%x1e');
+    // Without `--`, a branch named like a folder is ambiguous.
+    args.push('--');
+    if (params.path) args.push(params.path);
 
     const [log, refsRaw, head] = await Promise.all([
       this.run(args),
@@ -473,8 +526,8 @@ export class GitService {
   async getCommitDiff(sha: string, parent?: string): Promise<FileDiff[]> {
     const { revision, base } = await this.commitDiffBase(sha, parent);
     const args = base
-      ? ['diff', '--no-color', '--no-ext-diff', '--unified=3', base, revision]
-      : ['show', '--format=', '--no-color', '--no-ext-diff', '--unified=3', revision];
+      ? ['diff', ...PATCH_FORMAT, '--unified=3', base, revision]
+      : ['show', '--format=', ...PATCH_FORMAT, '--unified=3', revision];
     const result = await this.run(args);
     if (result.code !== 0)
       throw new GitError('Could not read the commit diff.', result.stderr, `git ${args.join(' ')}`);
@@ -482,142 +535,181 @@ export class GitService {
   }
 
   async getFileDiff(params: GitFileDiffParams): Promise<FileDiff | null> {
-    const paths = diffPathArgs(params.path, params.origPath);
+    return (await this.readFileDiff(params))?.diff ?? null;
+  }
+
+  /**
+   * The diff as shown, and the same diff with one character per byte. Patches are built from the
+   * second one, because decoding a file that is not UTF-8 replaces the bytes it cannot read.
+   */
+  private async readFileDiff(params: GitFileDiffParams): Promise<{ diff: FileDiff; bytes: FileDiff } | null> {
+    const paths = diffPathArgs(params.path, params.origPath).map(literalPath);
     let args: string[];
 
     if (params.scope === 'worktree') {
-      const tracked = await this.run(['ls-files', '--error-unmatch', '--', params.path]);
+      const tracked = await this.run(['ls-files', '--error-unmatch', '--', literalPath(params.path)]);
       if (tracked.code !== 0) {
         const ignored = await this.run(['check-ignore', '-q', '--', params.path]);
-        if (ignored.code === 1) return synthesizeUntrackedDiff(this.root, params.path);
-        return null;
+        const diff = ignored.code === 1 ? await synthesizeUntrackedDiff(this.root, params.path) : null;
+        return diff && { diff, bytes: diff };
       }
-      args = ['diff', '--no-color', '--no-ext-diff', '--unified=3', '--', ...paths];
+      args = ['diff', ...PATCH_FORMAT, '--unified=3', '--', ...paths];
     } else if (params.scope === 'staged') {
-      args = ['diff', '--cached', '--no-color', '--no-ext-diff', '--unified=3', '--', ...paths];
+      args = ['diff', '--cached', ...PATCH_FORMAT, '--unified=3', '--', ...paths];
     } else if (params.scope === 'compare') {
       const base = assertRef(params.base ?? '');
       args = params.workingTree
-        ? ['diff', '--no-color', '--no-ext-diff', '--unified=3', '-M', base, '--', ...paths]
-        : [
-            'diff',
-            '--no-color',
-            '--no-ext-diff',
-            '--unified=3',
-            '-M',
-            base,
-            assertRef(params.head ?? ''),
-            '--',
-            ...paths,
-          ];
+        ? ['diff', ...PATCH_FORMAT, '--unified=3', '-M', base, '--', ...paths]
+        : ['diff', ...PATCH_FORMAT, '--unified=3', '-M', base, assertRef(params.head ?? ''), '--', ...paths];
     } else {
       if (!params.sha) throw new GitError('A commit SHA is required.', '', 'git diff');
       const { revision, base } = await this.commitDiffBase(params.sha, params.parent);
       args = base
-        ? ['diff', '--no-color', '--no-ext-diff', '--unified=3', base, revision, '--', ...paths]
-        : ['show', '--format=', '--no-color', '--no-ext-diff', '--unified=3', revision, '--', ...paths];
+        ? ['diff', ...PATCH_FORMAT, '--unified=3', base, revision, '--', ...paths]
+        : ['show', '--format=', ...PATCH_FORMAT, '--unified=3', revision, '--', ...paths];
     }
 
-    const result = await this.run(args);
+    const result = await this.run(args, { encoding: 'latin1' });
     if (result.code !== 0 && result.code !== 1) {
       throw new GitError('Could not read the file diff.', result.stderr, `git ${args.join(' ')}`);
     }
-    const files = parseUnifiedDiff(result.stdout);
-    return (
-      files.find(
-        (f) =>
-          f.path === params.path ||
-          f.oldPath === params.origPath ||
-          f.oldPath === params.path ||
-          f.newPath === params.path,
-      ) ??
-      files[0] ??
-      null
+    const files = parseUnifiedDiff(Buffer.from(result.stdout, 'latin1').toString('utf8'));
+    const match = files.findIndex(
+      (f) =>
+        f.path === params.path ||
+        f.oldPath === params.origPath ||
+        f.oldPath === params.path ||
+        f.newPath === params.path,
     );
+    const index = Math.max(0, match);
+    const diff = files[index];
+    const bytes = parseUnifiedDiff(result.stdout)[index];
+    if (!diff || !bytes) return null;
+    // Both hold the same hunks in the same order; the ids come from the version the user sees.
+    const hunks = bytes.hunks.map((hunk, at) => ({ ...hunk, id: diff.hunks[at]?.id ?? hunk.id }));
+    return { diff, bytes: { ...bytes, hunks } };
   }
 
   async stage(entries: GitPathParam[]): Promise<GitActionResult> {
-    const paths = uniquePaths(entries);
-    if (paths.length === 0) return { ok: true };
-    const result = await this.run(['add', '-A', '--', ...paths]);
-    if (result.code !== 0) return failure(result, `git add -- ${paths.join(' ')}`);
-    return { ok: true };
+    if (entries.length === 0) return { ok: true };
+    // A staged rename no longer has its old name anywhere; only an unstaged one does.
+    const origins = (await this.renameOrigins(entries)).filter((item) => item.indexed && !item.exists);
+    return this.runOnPaths(['add', '-A'], [...entries, ...origins]);
   }
 
   async unstage(entries: GitPathParam[]): Promise<GitActionResult> {
-    const paths = uniquePaths(entries);
-    if (paths.length === 0) return { ok: true };
-    const head = await this.run(['rev-parse', '--verify', 'HEAD']);
-    const args =
-      head.code === 0
-        ? ['restore', '--staged', '--', ...paths]
-        : ['rm', '-r', '--cached', '--quiet', '--', ...paths];
-    const result = await this.run(args);
-    if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
+    if (entries.length === 0) return { ok: true };
+    const head = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD']);
+    // Before the first commit there is nothing to restore from. -f only drops the index entry here.
+    if (head.code === 1) return this.runOnPaths(['rm', '-r', '-f', '--cached', '--quiet'], entries);
+    const origins = (await this.renameOrigins(entries)).filter((item) => !item.indexed);
+    return this.runOnPaths(['restore', '--staged'], [...entries, ...origins]);
+  }
+
+  /** Runs `git <args> -- <paths>`, split up where one command line could not hold every path. */
+  private async runOnPaths(args: string[], entries: Array<{ path: string }>): Promise<GitActionResult> {
+    for (const batch of batchPaths(entries.map((entry) => entry.path))) {
+      const result = await this.run([...args, '--', ...batch]);
+      if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
+    }
     return { ok: true };
+  }
+
+  /** The old names of renamed entries, and whether the index and the working tree still have them. */
+  private async renameOrigins(
+    entries: GitPathParam[],
+  ): Promise<Array<{ path: string; indexed: boolean; exists: boolean }>> {
+    const paths = [...new Set(entries.flatMap((entry) => (entry.origPath ? [entry.origPath] : [])))];
+    if (paths.length === 0) return [];
+    const indexed = await this.trackedFiles(paths);
+    return Promise.all(
+      paths.map(async (item) => ({
+        path: item,
+        indexed: indexed.has(item),
+        exists: await exists(path.join(this.root, item)),
+      })),
+    );
+  }
+
+  /** The files in the index that match `paths`. */
+  private async trackedFiles(paths: string[]): Promise<Set<string>> {
+    const files = new Set<string>();
+    for (const batch of batchPaths(paths)) {
+      const result = await this.run(['ls-files', '-z', '--', ...batch]);
+      if (result.code !== 0) throw new GitError('Could not read the index.', result.stderr, 'git ls-files');
+      for (const file of result.stdout.split('\0')) if (file) files.add(file);
+    }
+    return files;
   }
 
   async discard(params: GitDiscardParams): Promise<GitActionResult> {
-    const tracked = await this.run(['ls-files', '--error-unmatch', '--', params.path]);
-    if (tracked.code !== 0) {
-      const target = safeJoin(this.root, params.path);
-      if (!target) return { ok: false, message: 'Path is outside the repository.' };
-      await fs.rm(target, { recursive: true, force: true });
-      return { ok: true };
+    const target = safeJoin(this.root, params.path);
+    if (!target) return { ok: false, message: 'Path is outside the repository.' };
+    const file = literalPath(params.path);
+    const tracked = await this.run(['ls-files', '--error-unmatch', '--', file]);
+    if (tracked.code === 1) return this.discardUntracked(params.path, target);
+    if (tracked.code !== 0) return failure(tracked, `git ls-files -- ${params.path}`);
+
+    const origins = await this.renameOrigins([params]);
+    if (params.scope === 'worktree') {
+      const moved = origins.filter((item) => item.indexed && !item.exists);
+      return this.runOnPaths(['restore', '--worktree'], [params, ...moved]);
     }
 
-    const head = await this.run(['rev-parse', '--verify', 'HEAD']);
-    if (head.code !== 0) {
-      await this.run(['rm', '-r', '--cached', '--quiet', '--', params.path]);
-      const target = safeJoin(this.root, params.path);
-      if (target) await fs.rm(target, { recursive: true, force: true });
-      return { ok: true };
-    }
+    const head = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD']);
+    if (head.code === 1) return this.runOnPaths(['rm', '-r', '-f', '--quiet'], [params]);
 
-    const paths = diffPathArgs(params.path, params.origPath);
-    const args =
-      params.scope === 'worktree'
-        ? ['restore', '--worktree', '--', ...paths]
-        : ['restore', '--source=HEAD', '--staged', '--worktree', '--', ...paths];
-    const result = await this.run(args);
-    if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
-    return { ok: true };
+    const renamed = origins.filter((item) => !item.indexed);
+    const occupied = renamed.find((item) => item.exists);
+    if (occupied) {
+      const oldTarget = path.join(this.root, occupied.path);
+      if (!(await isSameFile(oldTarget, target))) {
+        return {
+          ok: false,
+          message: `“${occupied.path}” exists again as a new file. Move it away first, so it is not overwritten.`,
+        };
+      }
+      // The rename only changed case, and this file system ignores case. One restore would write the
+      // old name and then delete the new one, which is the same file.
+      await fs.rename(target, oldTarget);
+      const staged = await this.runOnPaths(['restore', '--source=HEAD', '--staged'], [params, ...renamed]);
+      return staged.ok ? this.runOnPaths(['restore', '--worktree'], renamed) : staged;
+    }
+    return this.runOnPaths(['restore', '--source=HEAD', '--staged', '--worktree'], [params, ...renamed]);
+  }
+
+  /** `git clean` leaves ignored files and nested repositories alone; report what it left. */
+  private async discardUntracked(name: string, target: string): Promise<GitActionResult> {
+    const result = await this.runOnPaths(['clean', '-f', '-d', '--quiet'], [{ path: name }]);
+    if (!result.ok || !(await exists(target))) return result;
+    if (await exists(path.join(target, '.git'))) {
+      return {
+        ok: false,
+        message: `Kept “${name}” because it is a separate Git repository. Delete the folder yourself if you no longer need it.`,
+      };
+    }
+    return { ok: true, message: `Kept the ignored files and nested repositories in “${name}”.` };
   }
 
   async stageHunks(selection: GitHunkSelection): Promise<GitActionResult> {
-    const diff = await this.getFileDiff({
-      path: selection.path,
-      origPath: selection.origPath,
-      scope: 'worktree',
-    });
-    return this.applyHunks(diff, selection.hunkIds, 'stage');
+    return this.applyHunks(await this.patchDiff(selection, 'worktree'), selection.hunkIds, 'stage');
   }
 
   async unstageHunks(selection: GitHunkSelection): Promise<GitActionResult> {
-    const diff = await this.getFileDiff({
-      path: selection.path,
-      origPath: selection.origPath,
-      scope: 'staged',
-    });
-    return this.applyHunks(diff, selection.hunkIds, 'unstage');
+    return this.applyHunks(await this.patchDiff(selection, 'staged'), selection.hunkIds, 'unstage');
   }
 
   async stageLines(selection: GitLineSelection): Promise<GitActionResult> {
-    const diff = await this.getFileDiff({
-      path: selection.path,
-      origPath: selection.origPath,
-      scope: 'worktree',
-    });
-    return this.applyLines(diff, selection.hunks, 'stage');
+    return this.applyLines(await this.patchDiff(selection, 'worktree'), selection.hunks, 'stage');
   }
 
   async unstageLines(selection: GitLineSelection): Promise<GitActionResult> {
-    const diff = await this.getFileDiff({
-      path: selection.path,
-      origPath: selection.origPath,
-      scope: 'staged',
-    });
-    return this.applyLines(diff, selection.hunks, 'unstage');
+    return this.applyLines(await this.patchDiff(selection, 'staged'), selection.hunks, 'unstage');
+  }
+
+  private async patchDiff(file: GitPathParam, scope: 'worktree' | 'staged'): Promise<FileDiff | null> {
+    const result = await this.readFileDiff({ path: file.path, origPath: file.origPath, scope });
+    return result?.bytes ?? null;
   }
 
   private async applyLines(
@@ -633,24 +725,21 @@ export class GitService {
     if (hunks.every((hunk) => hunk.lines.length === 0)) {
       return { ok: false, message: 'Select at least one line.' };
     }
+    const hunkIds = hunks.map((hunk) => hunk.hunkId);
+    if (!hasHunks(diff, hunkIds)) return { ok: false, message: STALE_SELECTION };
     const patch = buildLinePatch(diff, hunks, mode);
     if (!patch.trim()) return { ok: false, message: 'The selected lines produced an empty patch.' };
     const args =
       mode === 'stage'
         ? ['apply', '--cached', '--recount', '--whitespace=nowarn', '-']
         : ['apply', '--cached', '--reverse', '--recount', '--whitespace=nowarn', '-'];
-    const result = await this.run(args, { input: patch });
+    const result = await this.run(args, { input: Buffer.from(patch, 'latin1') });
     if (result.code === 0) return { ok: true };
     return failure(result, `git ${args.join(' ')}`);
   }
 
   async discardHunks(selection: GitHunkSelection): Promise<GitActionResult> {
-    const diff = await this.getFileDiff({
-      path: selection.path,
-      origPath: selection.origPath,
-      scope: 'worktree',
-    });
-    return this.applyHunks(diff, selection.hunkIds, 'discard');
+    return this.applyHunks(await this.patchDiff(selection, 'worktree'), selection.hunkIds, 'discard');
   }
 
   private async applyHunks(
@@ -664,6 +753,7 @@ export class GitService {
       return { ok: false, message: 'This file can only be staged as a whole.' };
     }
     if (hunkIds.length === 0) return { ok: false, message: 'Select at least one hunk.' };
+    if (!hasHunks(diff, hunkIds)) return { ok: false, message: STALE_SELECTION };
     const patch = buildPatch(diff, hunkIds);
     if (!patch.trim()) return { ok: false, message: 'The selected hunks produced an empty patch.' };
 
@@ -673,7 +763,7 @@ export class GitService {
         : mode === 'unstage'
           ? ['apply', '--cached', '--reverse', '--whitespace=nowarn', '-']
           : ['apply', '--reverse', '--whitespace=nowarn', '-'];
-    const result = await this.run(args, { input: patch });
+    const result = await this.run(args, { input: Buffer.from(patch, 'latin1') });
     if (result.code !== 0) {
       return {
         ok: false,
@@ -697,39 +787,53 @@ export class GitService {
       if (/[\r\n]/.test(author)) return { ok: false, message: 'The author must be a single line.' };
       args.push(`--author=${author}`);
     }
-    const paths = uniquePaths(params.paths ?? []);
+    const entries = params.paths ?? [];
+    // The old name of a rename is part of the commit; the source of a copy is not.
+    const origins = (await this.renameOrigins(entries)).filter((item) => !(item.indexed && item.exists));
+    const paths = [...new Set([...entries, ...origins].map((entry) => entry.path).filter(Boolean))];
     // Untracked selections need an intent-to-add index entry so `commit --only`
     // accepts their pathspec; undo it when the commit itself fails.
-    const intentToAdd: string[] = [];
-    for (const file of paths) {
-      const tracked = await this.run(['ls-files', '--error-unmatch', '--', file]);
-      if (tracked.code === 0) continue;
-      const target = safeJoin(this.root, file);
-      const stat = target ? await fs.stat(target).catch(() => null) : null;
-      if (stat?.isFile()) intentToAdd.push(file);
+    const intentToAdd: Array<{ path: string }> = [];
+    if (entries.length > 0) {
+      const tracked = await this.trackedFiles(paths);
+      for (const file of paths) {
+        const folder = file.endsWith('/') ? file : `${file}/`;
+        if (tracked.has(file) || [...tracked].some((item) => item.startsWith(folder))) continue;
+        const target = safeJoin(this.root, file);
+        if (target && (await exists(target))) intentToAdd.push({ path: file });
+      }
     }
     if (intentToAdd.length > 0) {
-      const intent = await this.run(['add', '-N', '--', ...intentToAdd]);
-      if (intent.code !== 0) return failure(intent, `git add -N -- ${intentToAdd.join(' ')}`);
+      const intent = await this.runOnPaths(['add', '-N'], intentToAdd);
+      if (!intent.ok) return intent;
     }
     if (paths.length > 0) args.push('--only');
     if (message) args.push('-m', message);
     else if (params.amend) args.push('--no-edit');
-    if (paths.length > 0) args.push('--', ...paths);
+    const pathspecs = paths.map(literalPath);
+    // One commit cannot be split up, so a long list goes through standard input (Git 2.25).
+    const fromInput = batchPaths(paths).length > 1;
+    if (fromInput) args.push('--pathspec-from-file=-', '--pathspec-file-nul');
+    else if (paths.length > 0) args.push('--', ...pathspecs);
 
-    const result = await this.run(args, { timeout: 120_000 });
+    const result = await this.run(args, fromInput ? { input: pathspecs.join('\0') } : {});
     if (result.code !== 0) {
-      if (intentToAdd.length > 0) await this.run(['reset', '-q', '--', ...intentToAdd]);
+      if (intentToAdd.length > 0) await this.runOnPaths(['reset', '-q'], intentToAdd);
       return failure(result, `git ${args.join(' ')}`);
     }
 
     if (params.push) {
       const pushed = await this.push({});
       if (!pushed.ok) {
-        return { ok: false, message: 'The commit was created, but pushing failed.', stderr: pushed.stderr };
+        return {
+          ok: false,
+          committed: true,
+          message: 'The commit was created, but pushing failed.',
+          stderr: pushed.stderr,
+        };
       }
     }
-    return { ok: true, message: result.stdout.trim().split('\n')[0] };
+    return { ok: true, committed: true, message: result.stdout.trim().split('\n')[0] };
   }
 
   /** Remote names configured in this repository, in config order. */
@@ -781,7 +885,7 @@ export class GitService {
           : '--no-rebase',
     ];
     // A divergent merge must not wait on an editor window; accept the default message.
-    const result = await this.run(args, { timeout: 180_000, env: { GIT_EDITOR: 'true' } });
+    const result = await this.run(args, { env: { GIT_EDITOR: 'true' } });
     if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
     return { ok: true, message: result.stderr.trim() };
   }
@@ -797,7 +901,18 @@ export class GitService {
     if (!remote) return { ok: false, message: 'No remote is configured for this repository.' };
 
     const args = ['push'];
-    if (params.forceWithLease) args.push('--force-with-lease');
+    if (params.forceWithLease) {
+      const branch = params.branch ?? state.branch;
+      const tracking = `${remote}/${branch}`;
+      const seen = state.refs.find((ref) => ref.kind === 'remote' && ref.name === tracking)?.sha;
+      if (branch && seen && !(await this.hasSeenCommit(branch, seen))) {
+        return {
+          ok: false,
+          message: `“${tracking}” has commits that were never part of this branch. Pull or review them before you overwrite them.`,
+        };
+      }
+      args.push(branch && seen ? `--force-with-lease=refs/heads/${branch}:${seen}` : '--force-with-lease');
+    }
     if (params.tags) args.push('--follow-tags');
     if (params.allTags) args.push('--tags');
     if (params.allTags) {
@@ -817,6 +932,21 @@ export class GitService {
     return { ok: true, message: result.stderr.trim() };
   }
 
+  /**
+   * Whether the branch or its reflog contains `sha`. A fetch, also the automatic one, updates the
+   * remote-tracking branch that a plain `--force-with-lease` compares with, so the lease alone
+   * does not protect commits nobody here has looked at.
+   */
+  private async hasSeenCommit(branch: string, sha: string): Promise<boolean> {
+    const ref = `refs/heads/${branch}`;
+    const reflog = await this.run(['reflog', 'show', '--format=%H', ref, '--']);
+    const tips = new Set([ref, ...reflog.stdout.split('\n').filter(Boolean)]);
+    const missing = await this.run(['rev-list', '-n', '1', '--ignore-missing', '--stdin'], {
+      input: [sha, ...[...tips].map((tip) => `^${tip}`)].join('\n') + '\n',
+    });
+    return missing.code === 0 && missing.stdout.trim() === '';
+  }
+
   async checkout(params: GitCheckoutParams): Promise<GitActionResult> {
     if (params.newBranch) {
       const result = await this.run(['switch', '-c', assertRef(params.newBranch), assertRef(params.ref)]);
@@ -831,6 +961,8 @@ export class GitService {
       args = localRef ? ['switch', local] : ['switch', '-c', local, '--track', ref.name];
     } else if (ref?.kind === 'tag') {
       args = ['switch', '--detach', ref.name];
+    } else if (!ref && SHA_PATTERN.test(params.ref)) {
+      args = ['switch', '--detach', params.ref];
     } else {
       args = ['switch', assertRef(params.ref)];
     }
@@ -883,7 +1015,7 @@ export class GitService {
     const args = ['merge', '--no-edit'];
     if (params.noFf) args.push('--no-ff');
     args.push(ref);
-    const result = await this.run(args, { timeout: 120_000, env: { GIT_EDITOR: 'true' } });
+    const result = await this.run(args, { env: { GIT_EDITOR: 'true' } });
     return result.code === 0
       ? { ok: true, message: result.stdout.trim() }
       : failure(result, `git ${args.join(' ')}`);
@@ -891,7 +1023,7 @@ export class GitService {
 
   async rebase(params: GitRebaseParams): Promise<GitActionResult> {
     const ref = assertRef(params.ref);
-    const result = await this.run(['rebase', ref], { timeout: 120_000 });
+    const result = await this.run(['rebase', ref], { env: { GIT_EDITOR: 'true' } });
     return result.code === 0
       ? { ok: true, message: result.stdout.trim() }
       : failure(result, `git rebase ${ref}`);
@@ -907,7 +1039,7 @@ export class GitService {
     };
     if (!state.operation) return { ok: false, message: 'No operation is in progress.' };
     const args = commands[state.operation];
-    const result = await this.run(args, state.operation === 'rebase' ? { env: this.rebaseEnv() } : {});
+    const result = await this.run(args, state.operation === 'rebase' ? this.rebaseOptions() : {});
     await this.cleanupRebaseHelper();
     return result.code === 0 ? { ok: true } : failure(result, `git ${args.join(' ')}`);
   }
@@ -923,8 +1055,8 @@ export class GitService {
     };
     const operation = state.operation;
     const args = commands[operation];
-    const env = operation === 'rebase' ? this.rebaseEnv() : { GIT_EDITOR: 'true' };
-    const result = await this.run(args, { timeout: 180_000, env });
+    const options = operation === 'rebase' ? this.rebaseOptions() : { env: { GIT_EDITOR: 'true' } };
+    const result = await this.run(args, options);
     if (result.code === 0) await this.cleanupRebaseHelper();
     return result.code === 0
       ? { ok: true, message: result.stdout.trim() || result.stderr.trim() }
@@ -937,33 +1069,33 @@ export class GitService {
     if (state.operation === 'merge')
       return { ok: false, message: 'A merge cannot be skipped; abort it instead.' };
     const args = [state.operation, '--skip'];
-    const env = state.operation === 'rebase' ? this.rebaseEnv() : {};
-    const result = await this.run(args, { timeout: 180_000, env });
+    const options = state.operation === 'rebase' ? this.rebaseOptions() : { env: { GIT_EDITOR: 'true' } };
+    const result = await this.run(args, options);
     if (result.code === 0) await this.cleanupRebaseHelper();
     return result.code === 0 ? { ok: true } : failure(result, `git ${args.join(' ')}`);
   }
 
   async cherryPick(sha: string): Promise<GitActionResult> {
-    const result = await this.run(['cherry-pick', assertSha(sha)], { timeout: 120_000 });
+    const result = await this.run(['cherry-pick', assertSha(sha)]);
     return result.code === 0 ? { ok: true } : failure(result, `git cherry-pick ${sha}`);
   }
 
   async cherryPickMany(shas: string[]): Promise<GitActionResult> {
     const revisions = shas.map((sha) => assertSha(sha));
     if (revisions.length === 0) return { ok: false, message: 'Select at least one commit.' };
-    const result = await this.run(['cherry-pick', ...revisions], { timeout: 180_000 });
+    const result = await this.run(['cherry-pick', ...revisions]);
     return result.code === 0 ? { ok: true } : failure(result, `git cherry-pick ${revisions.join(' ')}`);
   }
 
   async revertCommit(sha: string): Promise<GitActionResult> {
-    const result = await this.run(['revert', '--no-edit', assertSha(sha)], { timeout: 120_000 });
+    const result = await this.run(['revert', '--no-edit', assertSha(sha)]);
     return result.code === 0 ? { ok: true } : failure(result, `git revert ${sha}`);
   }
 
   async revertMany(shas: string[]): Promise<GitActionResult> {
     const revisions = shas.map((sha) => assertSha(sha));
     if (revisions.length === 0) return { ok: false, message: 'Select at least one commit.' };
-    const result = await this.run(['revert', '--no-edit', ...revisions], { timeout: 180_000 });
+    const result = await this.run(['revert', '--no-edit', ...revisions]);
     return result.code === 0 ? { ok: true } : failure(result, `git revert ${revisions.join(' ')}`);
   }
 
@@ -974,7 +1106,7 @@ export class GitService {
     const head = await this.run(['rev-parse', 'HEAD']);
     if (head.code === 0 && head.stdout.trim() === revision) {
       // `--only` rewrites the message without folding anything already staged.
-      const result = await this.run(['commit', '--amend', '--only', '-m', text], { timeout: 120_000 });
+      const result = await this.run(['commit', '--amend', '--only', '-m', text]);
       return result.code === 0 ? { ok: true } : failure(result, 'git commit --amend');
     }
     const plan = await this.planFromCommit(revision);
@@ -1140,8 +1272,18 @@ export class GitService {
       .filter(Boolean);
   }
 
-  private rebaseEnv(): Record<string, string> {
-    return this.rebaseHelper?.env ?? { GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: 'true' };
+  private rebaseOptions(): Pick<GitRunOptions, 'env' | 'config'> {
+    const { env, config } = this.rebaseHelper ?? {
+      env: { GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: 'true' },
+      config: [],
+    };
+    return { env, config };
+  }
+
+  private async commentChar(): Promise<string> {
+    const result = await this.run(['config', '--get', 'core.commentChar']);
+    const value = result.stdout.trim();
+    return !value || value === 'auto' ? '#' : value;
   }
 
   private async cleanupRebaseHelper(): Promise<void> {
@@ -1173,18 +1315,14 @@ export class GitService {
     const statePath = path.join(dir, 'state.json');
     const sequencePath = path.join(dir, 'sequence.cjs');
     const editPath = path.join(dir, 'edit.cjs');
-    const edits: Array<string | null> = [];
-    for (const step of steps) {
-      if (step.action === 'reword' || step.action === 'squash') {
-        edits.push(step.message ?? null);
-      }
-    }
+    const messages = rebaseMessages(steps);
+    const commentChar = await this.commentChar();
     await fs.writeFile(
       statePath,
       JSON.stringify({
         steps: steps.map((step) => ({ action: step.action, sha: step.sha })),
-        edits,
-        editIndex: 0,
+        messages,
+        commentChar,
       }),
     );
     await fs.writeFile(
@@ -1194,7 +1332,7 @@ export class GitService {
         'const statePath = process.argv[2];',
         'const todoPath = process.argv[3];',
         "const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));",
-        "const lines = ['# Lattice interactive rebase todo', ...state.steps.map((step) => `${step.action} ${step.sha}`)];",
+        'const lines = state.steps.map((step) => `${step.action} ${step.sha}`);',
         "fs.writeFileSync(todoPath, lines.join('\\n') + '\\n');",
       ].join('\n'),
     );
@@ -1202,13 +1340,18 @@ export class GitService {
       editPath,
       [
         "const fs = require('node:fs');",
+        "const path = require('node:path');",
         'const statePath = process.argv[2];',
         'const messagePath = process.argv[3];',
         "const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));",
-        'const message = state.edits[state.editIndex] ?? null;',
-        'state.editIndex += 1;',
-        "if (typeof message === 'string') fs.writeFileSync(messagePath, message.endsWith('\\n') ? message : message + '\\n');",
-        'fs.writeFileSync(statePath, JSON.stringify(state));',
+        // Git opens the editor once per squash chain and again after a conflict, so the current
+        // step comes from Git's own list instead of a count.
+        "const donePath = path.join(path.dirname(messagePath), 'rebase-merge', 'done');",
+        "const done = fs.existsSync(donePath) ? fs.readFileSync(donePath, 'utf8').trim().split('\\n').at(-1) : '';",
+        "const sha = done.split(' ')[1] ?? '';",
+        'const entry = sha && state.messages.find(([key]) => key.startsWith(sha) || sha.startsWith(key));',
+        "const text = entry ? entry[1] : fs.readFileSync(messagePath, 'utf8').split('\\n').filter((line) => !line.startsWith(state.commentChar)).join('\\n');",
+        "fs.writeFileSync(messagePath, text.endsWith('\\n') ? text : text + '\\n');",
       ].join('\n'),
     );
     const env = {
@@ -1216,10 +1359,16 @@ export class GitService {
       GIT_EDITOR: `"${process.execPath}" "${editPath}" "${statePath}"`,
       GIT_TERMINAL_PROMPT: '0',
     };
-    this.rebaseHelper = { dir, env };
+    // Git removes comment lines from edited messages. Keep them when a typed message has some; the
+    // editor script then removes Git's own comments.
+    const hasComment = messages.some(([, text]) =>
+      text.split('\n').some((line) => line.startsWith(commentChar)),
+    );
+    const config = hasComment ? ['commit.cleanup=whitespace'] : [];
+    this.rebaseHelper = { dir, env, config };
     // --autostash keeps uncommitted work safe while local commits are replayed.
     const args = ['rebase', '-i', '--autostash', ...(plan.root ? ['--root'] : [plan.base!])];
-    const result = await this.run(args, { env, timeout: 180_000 });
+    const result = await this.run(args, { env, config });
     if (result.code === 0) {
       await this.cleanupRebaseHelper();
       return { ok: true, message: result.stdout.trim() || result.stderr.trim() };
@@ -1297,7 +1446,7 @@ export class GitService {
       String(count),
       '--format=%H%x00%an%x00%at%x00%s%x1e',
       '--',
-      relativePath,
+      literalPath(relativePath),
     ]);
     if (result.code !== 0) {
       throw new GitError('Could not read file history.', result.stderr, `git log --follow ${relativePath}`);
@@ -1326,6 +1475,7 @@ export class GitService {
   ): Promise<GitActionResult> {
     if (params.entries.length === 0) return { ok: true };
     const errors: string[] = [];
+    const notes: string[] = [];
     for (const entry of params.entries) {
       const result = await this.discard({
         path: entry.path,
@@ -1333,35 +1483,35 @@ export class GitService {
         scope: entry.scope ?? params.scope ?? scope,
       });
       if (!result.ok) errors.push(result.stderr || result.message || entry.path);
+      else if (result.message) notes.push(result.message);
     }
-    if (errors.length === 0) return { ok: true };
+    if (errors.length === 0) return { ok: true, ...(notes.length > 0 ? { message: notes.join('\n') } : {}) };
     return {
       ok: false,
       message: `${errors.length} of ${params.entries.length} files could not be discarded.`,
-      stderr: errors.join('\n'),
+      stderr: [...errors, ...notes].join('\n'),
     };
   }
 
   async resolveConflict(params: GitResolveConflictParams): Promise<GitActionResult> {
     const flag = params.side === 'ours' ? '--ours' : '--theirs';
-    const path = params.path;
-    const take = await this.run(['checkout', flag, '--', path]);
-    if (take.code !== 0) {
-      // One side deleted the file: taking that side means removing the path.
-      const removed = await this.run(['rm', '-f', '--', path]);
-      if (removed.code === 0) return { ok: true };
-      return failure(take, `git checkout ${flag} -- ${path}`);
+    const file = literalPath(params.path);
+    const unmerged = await this.run(['ls-files', '-u', '-z', '--', file]);
+    if (unmerged.code !== 0) return failure(unmerged, `git ls-files -u -- ${params.path}`);
+    // Each record is `<mode> <sha> <stage>\t<path>`; stage 2 is ours and stage 3 is theirs.
+    const stages = unmerged.stdout.split('\0').map((record) => record.split('\t')[0]?.split(' ')[2]);
+    if (!stages.some(Boolean)) return { ok: false, message: 'This file has no conflict any more.' };
+    if (!stages.includes(params.side === 'ours' ? '2' : '3')) {
+      // That side deleted the file, so taking it means removing the path.
+      return this.runOnPaths(['rm', '-f', '--quiet'], [params]);
     }
-    const staged = await this.run(['add', '--', path]);
-    return staged.code === 0 ? { ok: true } : failure(staged, `git add -- ${path}`);
+    const take = await this.run(['checkout', flag, '--', file]);
+    if (take.code !== 0) return failure(take, `git checkout ${flag} -- ${params.path}`);
+    return this.runOnPaths(['add'], [params]);
   }
 
   async discardLines(selection: GitLineSelection): Promise<GitActionResult> {
-    const diff = await this.getFileDiff({
-      path: selection.path,
-      origPath: selection.origPath,
-      scope: 'worktree',
-    });
+    const diff = await this.patchDiff(selection, 'worktree');
     if (!diff) return { ok: false, message: 'No diff found for this file. Refresh and try again.' };
     if (diff.binary) return { ok: false, message: 'Binary files can only be discarded as a whole.' };
     if (diff.isNew || diff.isDeleted || diff.isRename) {
@@ -1370,81 +1520,66 @@ export class GitService {
     if (selection.hunks.every((hunk) => hunk.lines.length === 0)) {
       return { ok: false, message: 'Select at least one line.' };
     }
-    // Unselected additions stay as context so the reversed patch still matches
-    // the working tree when discarded lines sit next to kept ones.
+    const hunkIds = selection.hunks.map((hunk) => hunk.hunkId);
+    if (!hasHunks(diff, hunkIds)) return { ok: false, message: STALE_SELECTION };
     const patch = buildLinePatch(diff, selection.hunks, 'unstage');
     if (!patch.trim()) return { ok: false, message: 'The selected lines produced an empty patch.' };
     const args = ['apply', '--reverse', '--recount', '--whitespace=nowarn', '-'];
-    const result = await this.run(args, { input: patch });
+    const result = await this.run(args, { input: Buffer.from(patch, 'latin1') });
     if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
     return { ok: true };
   }
 
   async createPatch(params: GitPatchParams): Promise<string> {
+    return (await this.createPatchData(params)).toString('utf8');
+  }
+
+  /** The patch as bytes, for saving: text that is not UTF-8 does not survive a string. */
+  async createPatchData(params: GitPatchParams): Promise<Buffer> {
     const paths = params.paths && params.paths.length > 0 ? uniquePaths(params.paths) : [];
-    let args: string[];
+    const format = [...PATCH_FORMAT, '--binary'];
     if (params.scope === 'commit') {
       const sha = assertSha(params.sha ?? '');
-      args = ['show', '--format=fuller', '--patch', '--binary', '--no-color', '--no-ext-diff', sha];
-      if (paths.length > 0) args.push('--', ...paths);
-    } else if (params.scope === 'staged') {
-      args = ['diff', '--cached', '--no-color', '--no-ext-diff', '--binary', '--full-index'];
-      if (paths.length > 0) args.push('--', ...paths);
-    } else {
-      const head = await this.run(['rev-parse', '--verify', 'HEAD']);
-      args = [
-        'diff',
-        '--no-color',
-        '--no-ext-diff',
-        '--binary',
-        '--full-index',
-        head.code === 0 ? 'HEAD' : '--cached',
-      ];
-      if (paths.length > 0) args.push('--', ...paths);
+      const args = ['show', '--format=fuller', '--patch', ...format, sha, '--', ...paths.map(literalPath)];
+      return Buffer.from(await this.readPatch(args), 'latin1');
     }
-    const result = await this.run(args);
+
+    let args = ['diff', ...format, '--full-index', '--cached'];
+    if (params.scope !== 'staged') {
+      const head = await this.run(['rev-parse', '--verify', '--quiet', 'HEAD']);
+      args = ['diff', ...format, '--full-index', head.code === 0 ? 'HEAD' : '--cached'];
+    }
+    const batches = paths.length > 0 ? batchPaths(paths) : [[]];
+    const chunks: string[] = [];
+    for (const batch of batches) chunks.push(await this.readPatch([...args, '--', ...batch]));
+
+    if (params.scope === 'local') {
+      // `git diff` omits untracked files; add them so a local patch can be applied elsewhere.
+      for (const batch of batches) {
+        const others = await this.run(['ls-files', '--others', '--exclude-standard', '-z', '--', ...batch]);
+        for (const file of others.stdout.split('\0')) {
+          const target = file ? safeJoin(this.root, file) : null;
+          const stat = target ? await fs.stat(target).catch(() => null) : null;
+          if (!stat?.isFile()) continue;
+          const added = ['diff', ...format, '--full-index', '--no-index', '--', '/dev/null', file];
+          chunks.push(await this.readPatch(added));
+        }
+      }
+    }
+    return Buffer.from(chunks.join(''), 'latin1');
+  }
+
+  private async readPatch(args: string[]): Promise<string> {
+    const result = await this.run(args, { encoding: 'latin1' });
+    // `--no-index` exits with 1 when the files differ.
     if (result.code !== 0 && result.code !== 1) {
       throw new GitError('Could not create the patch.', result.stderr, `git ${args.join(' ')}`);
     }
-    if (params.scope !== 'local') return result.stdout;
-    // `git diff` omits untracked files; add them so a local patch can be applied elsewhere.
-    let untracked: string[] = [];
-    if (paths.length > 0) {
-      for (const file of paths) {
-        const tracked = await this.run(['ls-files', '--error-unmatch', '--', file]);
-        if (tracked.code !== 0) untracked.push(file);
-      }
-    } else {
-      const others = await this.run(['ls-files', '--others', '--exclude-standard']);
-      if (others.code === 0)
-        untracked = others.stdout
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean);
-    }
-    const chunks = [result.stdout];
-    for (const file of untracked) {
-      const target = safeJoin(this.root, file);
-      const stat = target ? await fs.stat(target).catch(() => null) : null;
-      if (!stat?.isFile()) continue;
-      const extra = await this.run([
-        'diff',
-        '--no-color',
-        '--no-ext-diff',
-        '--binary',
-        '--full-index',
-        '--no-index',
-        '--',
-        '/dev/null',
-        file,
-      ]);
-      if ((extra.code === 0 || extra.code === 1) && extra.stdout.trim()) chunks.push(extra.stdout);
-    }
-    return chunks.filter((chunk) => chunk.trim()).join('\n');
+    return result.stdout;
   }
 
-  async applyPatch(patch: string): Promise<GitApplyPatchResult> {
-    if (!patch.trim()) return { ok: false, message: 'The patch is empty.' };
+  async applyPatch(patch: string | Buffer): Promise<GitApplyPatchResult> {
+    if (!patch.toString('latin1').trim()) return { ok: false, message: 'The patch is empty.' };
     const args = ['apply', '--whitespace=nowarn', '--binary', '-'];
     const result = await this.run(args, { input: patch });
     if (result.code !== 0) return failure(result, 'git apply');
@@ -1521,7 +1656,7 @@ export class GitService {
     const args = params.create
       ? ['worktree', 'add', '-b', branch, target, 'HEAD']
       : ['worktree', 'add', target, branch];
-    const result = await this.run(args, { timeout: 120_000 });
+    const result = await this.run(args);
     return result.code === 0
       ? { ok: true, message: result.stderr.trim() || result.stdout.trim() }
       : failure(result, `git ${args.join(' ')}`);
@@ -1531,7 +1666,7 @@ export class GitService {
     const args = ['worktree', 'remove'];
     if (params.force) args.push('--force');
     args.push(params.path);
-    const result = await this.run(args, { timeout: 120_000 });
+    const result = await this.run(args);
     return result.code === 0 ? { ok: true } : failure(result, `git ${args.join(' ')}`);
   }
 
@@ -1548,18 +1683,19 @@ export class GitService {
     reverse: boolean,
   ): Promise<GitActionResult> {
     const { revision, base } = await this.commitDiffBase(params.sha);
-    const paths = diffPathArgs(params.path, params.origPath);
+    const paths = diffPathArgs(params.path, params.origPath).map(literalPath);
     const args = base
-      ? ['diff', '--no-color', '--no-ext-diff', '--binary', base, revision, '--', ...paths]
-      : ['show', '--format=', '--no-color', '--no-ext-diff', '--binary', revision, '--', ...paths];
-    const patch = await this.run(args);
+      ? ['diff', ...PATCH_FORMAT, '--binary', base, revision, '--', ...paths]
+      : ['show', '--format=', ...PATCH_FORMAT, '--binary', revision, '--', ...paths];
+    const patch = await this.run(args, { encoding: 'latin1' });
     if (patch.code !== 0) return failure(patch, `git ${args.join(' ')}`);
     if (!patch.stdout.trim()) return { ok: false, message: 'This commit has no changes for this file.' };
     const applyArgs = ['apply', ...(reverse ? ['--reverse'] : []), '--whitespace=nowarn', '--3way', '-'];
-    let result = await this.run(applyArgs, { input: patch.stdout });
+    const input = Buffer.from(patch.stdout, 'latin1');
+    let result = await this.run(applyArgs, { input });
     if (result.code !== 0 && /3-way|--3way/i.test(result.stderr)) {
       result = await this.run(['apply', ...(reverse ? ['--reverse'] : []), '--whitespace=nowarn', '-'], {
-        input: patch.stdout,
+        input,
       });
     }
     return result.code === 0 ? { ok: true } : failure(result, 'git apply');
@@ -1591,7 +1727,7 @@ export class GitService {
 }
 
 function assertSha(value: string): string {
-  if (!/^[0-9a-f]{4,40}$/i.test(value)) throw new GitError('Invalid revision.', '', 'git');
+  if (!SHA_PATTERN.test(value)) throw new GitError('Invalid revision.', '', 'git');
   return value;
 }
 
@@ -1602,32 +1738,58 @@ function assertRef(value: string): string {
   return value;
 }
 
-function execGit(cwd: string, args: string[], options: GitRunOptions = {}): Promise<GitCommandResult> {
+/** `git` found through PATH; Windows also searches the working folder, which is the repository. */
+let windowsGit: string | undefined;
+
+async function gitCommand(): Promise<string | null> {
+  if (process.platform !== 'win32') return 'git';
+  windowsGit ??= await findOnPath('git.exe', process.env.PATH ?? '');
+  return windowsGit ?? null;
+}
+
+export async function findOnPath(name: string, searchPath: string): Promise<string | undefined> {
+  for (const entry of searchPath.split(path.delimiter)) {
+    const folder = entry.replace(/^"|"$/g, '');
+    const file = path.join(folder, name);
+    // A relative entry such as `.` would lead back to the repository.
+    if (path.isAbsolute(folder) && (await fs.stat(file).catch(() => null))?.isFile()) return file;
+  }
+  return undefined;
+}
+
+async function execGit(cwd: string, args: string[], options: GitRunOptions = {}): Promise<GitCommandResult> {
+  const command = await gitCommand();
+  if (!command) return { stdout: '', stderr: 'Git was not found on the PATH.', code: -1 };
   return new Promise((resolve) => {
     const child = execFile(
-      'git',
+      command,
       args,
       {
         cwd,
         env: { ...BASE_ENV, ...options.env },
-        encoding: 'utf8',
+        encoding: options.encoding ?? 'utf8',
         maxBuffer: 64 * 1024 * 1024,
-        timeout: options.timeout ?? 45_000,
+        timeout: options.timeout ?? READ_TIMEOUT_MS,
       },
       (error, stdout, stderr) => {
-        const code =
-          error && typeof (error as { code?: unknown }).code === 'number'
-            ? (error as { code: number }).code
-            : error
-              ? 1
-              : 0;
-        resolve({ stdout: stdout ?? '', stderr: stderr ?? '', code });
+        // Without an exit code Git did not start or was stopped; -1 keeps that apart from its own codes.
+        const code = !error ? 0 : typeof error.code === 'number' ? error.code : -1;
+        const reason = code === -1 && error ? spawnFailure(error) : '';
+        const detail =
+          options.encoding === 'latin1' ? Buffer.from(stderr, 'latin1').toString('utf8') : stderr;
+        resolve({ stdout, stderr: detail || reason, code });
       },
     );
-    if (options.input !== undefined && child.stdin) {
-      child.stdin.end(options.input);
-    }
+    // Git may exit before it has read everything.
+    child.stdin?.on('error', () => undefined);
+    if (options.input !== undefined) child.stdin?.end(options.input);
   });
+}
+
+function spawnFailure(error: ExecFileException): string {
+  // A missing repository folder gives the same error.
+  if (error.code === 'ENOENT') return 'Git could not be started. Check that it is on the PATH.';
+  return error.killed ? 'Git took too long and was stopped.' : error.message;
 }
 
 export interface ParsedStatus {
@@ -1793,8 +1955,7 @@ export function parseLog(
   for (const record of raw.split('\x1e')) {
     const normalized = record.replace(/^\n/, '');
     if (!normalized.trim()) continue;
-    const [sha, parents, author, email, authorTime, commitTime, subject, body, signature] =
-      normalized.split('\0');
+    const [sha, parents, author, email, authorTime, commitTime, subject, body] = normalized.split('\0');
     if (!sha) continue;
     const labels = (bySha.get(sha) ?? [])
       .map((ref) => ({ name: ref.name, kind: ref.kind }))
@@ -1810,7 +1971,6 @@ export function parseLog(
       subject: subject ?? '',
       body: (body ?? '').replace(/\n+$/, ''),
       refs: dedupeLabels(labels),
-      ...(signature && signature !== 'N' ? { signature } : {}),
     });
   }
   return commits;
@@ -1966,7 +2126,8 @@ export function parseNumstat(raw: string): Map<string, Numstat> {
 export function parseRemotes(raw: string): { name: string; url: string }[] {
   const remotes = new Map<string, string>();
   for (const line of raw.split('\n')) {
-    const match = /^(\S+)\s+(\S+)\s+\((fetch|push)\)$/.exec(line.trim());
+    // Local URLs can contain spaces, and a partial clone adds its filter at the end.
+    const match = /^(\S+)\s+(.+?)\s+\((fetch|push)\)(?:\s+\[.*\])?$/.exec(line.trim());
     if (!match) continue;
     if (match[3] === 'fetch') remotes.set(match[1]!, match[2]!);
   }
@@ -1992,7 +2153,21 @@ async function detectOperation(gitDir: string): Promise<GitOperation> {
 
 function failure(result: GitCommandResult, command: string): GitActionResult {
   const detail = result.stderr.trim() || result.stdout.trim();
-  return { ok: false, message: detail.split('\n')[0] ?? 'Git command failed.', stderr: detail || command };
+  return { ok: false, message: detail.split('\n')[0] || 'Git command failed.', stderr: detail || command };
+}
+
+/** The message for each step that opens an editor. A squash chain opens it once, at its last step. */
+function rebaseMessages(steps: GitRebaseStep[]): Array<[sha: string, message: string]> {
+  const messages: Array<[string, string]> = [];
+  let chain: string | undefined;
+  for (const step of steps) {
+    if (step.action === 'drop') continue;
+    if (step.action === 'squash') chain = step.message ?? chain;
+    else if (step.action !== 'fixup') chain = undefined;
+    const message = step.action === 'reword' ? step.message : chain;
+    if (message !== undefined) messages.push([step.sha, message]);
+  }
+  return messages;
 }
 
 function uniquePaths(entries: GitPathParam[]): string[] {
@@ -2010,10 +2185,53 @@ function diffPathArgs(filePath: string, origPath?: string): string[] {
   return args;
 }
 
+/** Git reads names like `[id].tsx` or `:name` as patterns; this marks them as plain names. */
+function literalPath(file: string): string {
+  return /^:|[*?[\\]/.test(file) ? `:(literal)${file}` : file;
+}
+
+/** Windows allows about 32,000 characters per command line, other systems far more. */
+const MAX_PATH_BYTES = process.platform === 'win32' ? 24_000 : 400_000;
+
+export function batchPaths(paths: string[], limit = MAX_PATH_BYTES): string[][] {
+  const batches: string[][] = [];
+  let size = limit;
+  for (const file of new Set(paths.filter(Boolean))) {
+    const spec = literalPath(file);
+    // Room for the separator and quotes.
+    const length = Buffer.byteLength(spec) + 3;
+    if (size + length > limit) {
+      batches.push([]);
+      size = 0;
+    }
+    batches.at(-1)!.push(spec);
+    size += length;
+  }
+  return batches;
+}
+
+function hasHunks(diff: FileDiff, ids: string[]): boolean {
+  return ids.every((id) => diff.hunks.some((hunk) => hunk.id === id));
+}
+
+/** An absolute path below the repository root, or null. The root itself is never a valid target. */
 function safeJoin(root: string, relative: string): string | null {
   const resolved = path.resolve(root, relative);
-  const normalizedRoot = path.resolve(root) + path.sep;
-  return resolved.startsWith(normalizedRoot) || resolved === path.resolve(root) ? resolved : null;
+  const inside = path.relative(path.resolve(root), resolved);
+  if (!inside || inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside))
+    return null;
+  return resolved;
+}
+
+async function exists(target: string): Promise<boolean> {
+  return (await fs.lstat(target).catch(() => null)) !== null;
+}
+
+async function isSameFile(first: string, second: string): Promise<boolean> {
+  const [a, b] = await Promise.all(
+    [first, second].map((file) => fs.lstat(file, { bigint: true }).catch(() => null)),
+  );
+  return !!a && !!b && a.ino === b.ino && a.dev === b.dev;
 }
 
 async function synthesizeUntrackedDiff(root: string, relative: string): Promise<FileDiff | null> {

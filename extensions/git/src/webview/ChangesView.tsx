@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { GitStatusEntry } from '@lattice/protocol';
 import { GIT_METHODS } from '@lattice/protocol';
 import {
   Button,
   Checkbox,
-  ContextMenu,
   Icon,
   IconButton,
   formatShortcut,
@@ -15,6 +14,7 @@ import {
 import { useGit, entryInScope } from './store';
 import { useMultiSelect, type MultiSelect } from './selection';
 import { DiffView } from './DiffView';
+import { RowCheckbox, useMenu, useRowList } from './rowList';
 import { dirPrefix, fileName, plural, statusLetter } from './format';
 
 interface ChangeItem {
@@ -44,8 +44,9 @@ export function ChangesView() {
   const loading = useGit((state) => state.changesLoading);
   const selectedHunks = useGit((state) => state.changesSelectedHunks);
   const busy = useGit((state) => state.busy);
-  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null);
+  const { menu, openMenu } = useMenu();
   const multi = useMultiSelect();
+  const list = useRowList();
 
   const staged = useMemo(() => repo.entries.filter((entry) => entryInScope(entry, 'staged')), [repo.entries]);
   const unstaged = useMemo(
@@ -108,7 +109,7 @@ export function ChangesView() {
     event.stopPropagation();
     const key = rowKey(scope, entry.path);
     if (multi.count > 0 && multi.isSelected(key)) {
-      setMenu({ x: event.clientX, y: event.clientY, entries: selectedEntriesMenu() });
+      openMenu(event, selectedEntriesMenu());
       return;
     }
     if (multi.count > 0) multi.clear();
@@ -179,7 +180,7 @@ export function ChangesView() {
       },
       { label: 'Copy Path', icon: 'copy', onSelect: () => void useGit.getState().copy(entry.path) },
     ];
-    setMenu({ x: event.clientX, y: event.clientY, entries });
+    openMenu(event, entries);
   };
 
   const selectedEntriesMenu = (): MenuEntry[] => {
@@ -419,7 +420,7 @@ export function ChangesView() {
           </div>
         )}
         {!listClosed && (
-          <div className="lat-side-body flush">
+          <div className="lat-side-body flush" {...list}>
             <ChangeGroup
               title="Staged"
               count={staged.length}
@@ -509,7 +510,7 @@ export function ChangesView() {
 
       <CommitPanel />
 
-      {menu && <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
+      {menu}
     </div>
   );
 }
@@ -587,6 +588,8 @@ function ChangeGroup({
             return (
               <div
                 key={key}
+                data-row={key}
+                tabIndex={selected || (!selectedEntry && entry === entries[0]) ? 0 : -1}
                 className={`git-change-row ${selected ? 'selected' : ''} ${checked ? 'checked' : ''}`}
                 onMouseDown={(event) => {
                   if (event.shiftKey) event.preventDefault();
@@ -604,9 +607,9 @@ function ChangeGroup({
                   onClick={(event) => event.stopPropagation()}
                   onDoubleClick={(event) => event.stopPropagation()}
                 >
-                  <Checkbox
+                  <RowCheckbox
                     checked={checked}
-                    onChange={(_next, event) => {
+                    onChange={(event) => {
                       if (event.shiftKey) multi.rangeTo(key, ordered);
                       else multi.toggle(key);
                     }}
@@ -623,6 +626,7 @@ function ChangeGroup({
                     <button
                       type="button"
                       className="lat-iconbtn"
+                      tabIndex={-1}
                       title="Stage file"
                       onClick={(event) => {
                         event.stopPropagation();
@@ -635,6 +639,7 @@ function ChangeGroup({
                     <button
                       type="button"
                       className="lat-iconbtn"
+                      tabIndex={-1}
                       title="Unstage file"
                       onClick={(event) => {
                         event.stopPropagation();
@@ -647,6 +652,7 @@ function ChangeGroup({
                   <button
                     type="button"
                     className="lat-iconbtn"
+                    tabIndex={-1}
                     title="Discard changes"
                     onClick={(event) => {
                       event.stopPropagation();
@@ -668,7 +674,7 @@ function ChangeGroup({
 function CommitPanel() {
   const repo = useGit((state) => state.repo)!;
   const recent = useGit((state) => state.log);
-  const [recentMenu, setRecentMenu] = useState<{ x: number; y: number } | null>(null);
+  const { menu, openMenu } = useMenu();
   const message = useGit((state) => state.message);
   const amend = useGit((state) => state.amend);
   const signoff = useGit((state) => state.signoff);
@@ -706,7 +712,16 @@ function CommitPanel() {
             type="button"
             className="lat-iconbtn"
             title="Recent commit messages"
-            onClick={(event) => setRecentMenu({ x: event.clientX, y: event.clientY })}
+            onClick={(event) =>
+              openMenu(
+                event,
+                recentEntries(recent).map((subject) => ({
+                  label: subject,
+                  icon: 'git-commit',
+                  onSelect: () => useGit.getState().setMessage(subject),
+                })),
+              )
+            }
           >
             <Icon name="history" size={12} />
           </button>
@@ -797,18 +812,7 @@ function CommitPanel() {
           {runHooks ? 'Git hooks run on commit.' : 'Git hooks are skipped for this commit.'}
         </div>
       </div>
-      {recentMenu && (
-        <ContextMenu
-          x={recentMenu.x}
-          y={recentMenu.y}
-          entries={recentEntries(recent).map((subject) => ({
-            label: subject,
-            icon: 'git-commit',
-            onSelect: () => useGit.getState().setMessage(subject),
-          }))}
-          onClose={() => setRecentMenu(null)}
-        />
-      )}
+      {menu}
     </aside>
   );
 }

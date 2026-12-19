@@ -8,6 +8,7 @@ export interface DiffLine {
 }
 
 export interface DiffHunk {
+  /** Position plus a content hash, so an id from an out-of-date diff matches nothing. */
   id: string;
   /** The raw `@@ -a,b +c,d @@` header line. */
   header: string;
@@ -50,7 +51,7 @@ interface MutableDiff {
   hunks: DiffHunk[];
 }
 
-const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
+const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/s;
 
 export function parseUnifiedDiff(raw: string): FileDiff[] {
   if (!raw.trim()) return [];
@@ -89,7 +90,10 @@ export function parseUnifiedDiff(raw: string): FileDiff[] {
   };
 
   const flushHunk = () => {
-    if (current && hunk) current.hunks.push(hunk);
+    if (current && hunk) {
+      hunk.id += `:${hashLines(hunk.raw)}`;
+      current.hunks.push(hunk);
+    }
     hunk = null;
   };
 
@@ -243,10 +247,30 @@ export function buildPatch(file: FileDiff, hunkIds: Iterable<string>): string {
   return `${parts.join('\n')}\n`;
 }
 
+/** FNV-1a. This package also runs in the webview, which has no Node crypto. */
+function hashLines(lines: string[]): string {
+  let hash = 0x811c9dc5;
+  for (const line of lines) {
+    for (let i = 0; i < line.length; i++) hash = Math.imul(hash ^ line.charCodeAt(i), 0x01000193);
+    hash = Math.imul(hash ^ 10, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/** A line of a partial patch and the sides it exists on. */
+interface PatchLine {
+  text: string;
+  old: boolean;
+  new: boolean;
+  /** Last line of a file that has no final newline. */
+  noNewline: boolean;
+}
+
 /**
- * Patch for a subset of lines inside a hunk: unselected deletions stay as
- * context and unselected additions are dropped, so `git apply --cached`
- * stages exactly the picked lines.
+ * Patch for a subset of lines inside a hunk. Unselected changes are written the
+ * way the patched side already has them: staging patches the old side, so an
+ * unselected deletion stays as context and an unselected addition is left out;
+ * unstaging and discarding patch the new side, so it is the other way round.
  */
 export function buildLinePatch(
   file: FileDiff,
@@ -255,46 +279,57 @@ export function buildLinePatch(
 ): string {
   if (file.binary) return '';
   const picked = new Map(selection.map((item) => [item.hunkId, new Set(item.lines)]));
+  // The kind of change the patched side already contains.
+  const patchedKind = direction === 'stage' ? 'del' : 'add';
   const parts: string[] = [file.patchPrefix];
   let hasChanges = false;
 
   for (const hunk of file.hunks) {
     const chosen = picked.get(hunk.id);
     if (!chosen || chosen.size === 0) continue;
-    const lines: string[] = [];
-    let oldCount = 0;
-    let newCount = 0;
+    const lines: PatchLine[] = [];
     hunk.lines.forEach((line, index) => {
-      if (line.kind === 'context') {
-        lines.push(` ${line.text}`);
-        oldCount++;
-        newCount++;
-      } else if (line.kind === 'del') {
-        oldCount++;
-        if (chosen.has(index)) lines.push(`-${line.text}`);
-        else {
-          lines.push(` ${line.text}`);
-          newCount++;
-        }
-      } else if (line.kind === 'add') {
-        if (chosen.has(index)) {
-          lines.push(`+${line.text}`);
-          newCount++;
-        } else if (direction === 'unstage') {
-          // Keep unselected additions in the index when the patch is reversed.
-          lines.push(` ${line.text}`);
-          oldCount++;
-          newCount++;
-        }
-      }
+      if (line.kind === 'meta') return;
+      const selected = line.kind !== 'context' && chosen.has(index);
+      if (!selected && line.kind !== 'context' && line.kind !== patchedKind) return;
+      lines.push({
+        text: line.text,
+        old: !selected || line.kind === 'del',
+        new: !selected || line.kind === 'add',
+        noNewline: hunk.lines[index + 1]?.kind === 'meta',
+      });
     });
-    if (lines.length === 0) continue;
+    if (!lines.some((line) => line.old !== line.new)) continue;
     hasChanges = true;
     const section = hunk.section ? ` ${hunk.section}` : '';
-    parts.push(`@@ -${hunk.oldStart},${oldCount} +${hunk.newStart},${newCount} @@${section}`, ...lines);
+    const oldCount = lines.filter((line) => line.old).length;
+    const newCount = lines.filter((line) => line.new).length;
+    parts.push(
+      `@@ -${hunk.oldStart},${oldCount} +${hunk.newStart},${newCount} @@${section}`,
+      ...formatPatchLines(lines),
+    );
   }
 
   return hasChanges ? `${parts.join('\n')}\n` : '';
+}
+
+/** Writes patch lines with their `\ No newline` markers, which are only valid on a side's last line. */
+function formatPatchLines(lines: PatchLine[]): string[] {
+  const lastOld = lines.reduce((last, line, index) => (line.old ? index : last), -1);
+  const lastNew = lines.reduce((last, line, index) => (line.new ? index : last), -1);
+  const marker = '\\ No newline at end of file';
+  return lines.flatMap((line, index) => {
+    const oldMarker = line.noNewline && index === lastOld ? [marker] : [];
+    const newMarker = line.noNewline && index === lastNew ? [marker] : [];
+    if (line.old && line.new && oldMarker.length === newMarker.length) {
+      return [` ${line.text}`, ...oldMarker];
+    }
+    // A kept line that gains or loses its newline has to be rewritten.
+    return [
+      ...(line.old ? [`-${line.text}`, ...oldMarker] : []),
+      ...(line.new ? [`+${line.text}`, ...newMarker] : []),
+    ];
+  });
 }
 
 function assignLineNumbers(file: FileDiff): void {

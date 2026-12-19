@@ -7,6 +7,7 @@ import type {
   GitAutoFetchMode,
   GitAutoFetchStatus,
   GitAutoFetchTags,
+  GitCommitDraft,
   GitCommitParams,
   GitConfig,
   GitDiscardParams,
@@ -29,6 +30,7 @@ import type {
   GitRebaseParams,
   GitRepoState,
   GitResetParams,
+  GitSaveDraftParams,
   GitSaveFileParams,
   GitSquashParams,
   GitStashParams,
@@ -63,6 +65,7 @@ export class GitPanel {
   private readonly revisionProvider: vscode.Disposable;
   private disposed = false;
   private pending = 0;
+  private lastPatch: { text: string; bytes: Buffer } | undefined;
 
   static show(
     context: vscode.ExtensionContext,
@@ -130,8 +133,7 @@ export class GitPanel {
   setService(service: GitService): void {
     if (this.service.root === service.root) return;
     this.service = service;
-    this.postConfig();
-    void this.sendState();
+    void this.sendInit();
   }
 
   dispose(): void {
@@ -170,16 +172,7 @@ export class GitPanel {
 
   private async onMessage(message: ToHost): Promise<void> {
     if (message.kind === 'ready') {
-      const payload: GitInitPayload = {
-        state: await safe(() => this.service.getState()),
-        config: readConfig(this.scope()),
-        version: this.context.extension.packageJSON.version,
-        view: this.initialView,
-        theme: await readEditorTheme(),
-        autoFetch: this.hooks.autoFetchStatus?.(),
-      };
-      this.initialView = undefined;
-      this.postEvent('git/init', payload);
+      await this.sendInit();
       return;
     }
     if (message.kind !== 'request') return;
@@ -208,6 +201,37 @@ export class GitPanel {
     }
   }
 
+  private async initPayload(): Promise<GitInitPayload> {
+    const { root } = this.service;
+    return {
+      state: await safe(() => this.service.getState()),
+      draft: this.context.workspaceState.get<GitCommitDraft>(draftKey(root)),
+      config: readConfig(this.scope()),
+      version: this.context.extension.packageJSON.version,
+      theme: await readEditorTheme(),
+      autoFetch: this.hooks.autoFetchStatus?.(),
+    };
+  }
+
+  private async sendInit(): Promise<void> {
+    const payload = await this.initPayload();
+    this.postEvent('git/init', { ...payload, view: this.initialView } satisfies GitInitPayload);
+    this.initialView = undefined;
+    // Report why the state is missing instead of only showing an empty window.
+    if (!payload.state) await this.sendState();
+  }
+
+  /** The window may have closed while the commit ran, so its text must not come back as a draft. */
+  private async commit(params: GitCommitParams): Promise<GitActionResult> {
+    const key = draftKey(this.service.root);
+    const result = await this.service.commit(params);
+    const draft = this.context.workspaceState.get<GitCommitDraft>(key);
+    if (result.committed && draft?.message.trim() === params.message.trim()) {
+      await this.context.workspaceState.update(key, undefined);
+    }
+    return result;
+  }
+
   private post(message: ToWebview): void {
     if (!this.disposed) void this.panel.webview.postMessage(message);
   }
@@ -223,13 +247,7 @@ export class GitPanel {
     const p = (params ?? {}) as Record<string, unknown>;
     switch (method) {
       case GIT_METHODS.init: {
-        return {
-          state: await safe(() => this.service.getState()),
-          config: readConfig(this.scope()),
-          version: this.context.extension.packageJSON.version,
-          theme: await readEditorTheme(),
-          autoFetch: this.hooks.autoFetchStatus?.(),
-        } satisfies Omit<GitInitPayload, 'view'>;
+        return this.initPayload();
       }
       case GIT_METHODS.state:
         return this.service.getState();
@@ -260,7 +278,12 @@ export class GitPanel {
       case GIT_METHODS.discardHunks:
         return this.service.discardHunks(p as unknown as GitHunkSelection);
       case GIT_METHODS.commit:
-        return this.service.commit(p as unknown as GitCommitParams);
+        return this.commit(p as unknown as GitCommitParams);
+      case GIT_METHODS.saveDraft: {
+        const { root, draft } = p as unknown as GitSaveDraftParams;
+        await this.context.workspaceState.update(draftKey(root), draft ?? undefined);
+        return { ok: true };
+      }
       case GIT_METHODS.fetch:
         return this.service.fetch(p.remote ? { remote: String(p.remote) } : {});
       case GIT_METHODS.pull:
@@ -432,6 +455,8 @@ export class GitPanel {
         return { ok: true };
       case GIT_METHODS.branchesContaining:
         return this.service.branchesContaining(String(p.sha));
+      case GIT_METHODS.commitSignature:
+        return this.service.commitSignature(String(p.sha));
       case GIT_METHODS.resolveRevision:
         return this.service.resolveRevision(String(p.ref ?? ''));
       case GIT_METHODS.openFile: {
@@ -463,8 +488,11 @@ export class GitPanel {
         void vscode.window.showWarningMessage(`Lattice Git: ${params.path} is not in the working tree.`);
         return { ok: true };
       }
-      case GIT_METHODS.createPatch:
-        return this.service.createPatch(p as unknown as GitPatchParams);
+      case GIT_METHODS.createPatch: {
+        const bytes = await this.service.createPatchData(p as unknown as GitPatchParams);
+        this.lastPatch = { text: bytes.toString('utf8'), bytes };
+        return this.lastPatch.text;
+      }
       case GIT_METHODS.applyPatch: {
         const picked = await vscode.window.showOpenDialog({
           canSelectMany: false,
@@ -473,7 +501,7 @@ export class GitPanel {
         });
         if (!picked || !picked[0]) return { ok: false, cancelled: true, message: 'Cancelled.' };
         try {
-          const content = await fs.promises.readFile(picked[0].fsPath, 'utf8');
+          const content = await fs.promises.readFile(picked[0].fsPath);
           return await this.service.applyPatch(content);
         } catch (error) {
           return {
@@ -488,7 +516,9 @@ export class GitPanel {
         const defaultUri = folder ? vscode.Uri.joinPath(folder, params.suggestedName) : undefined;
         const target = await vscode.window.showSaveDialog({ defaultUri, saveLabel: 'Save' });
         if (!target) return { ok: false, cancelled: true };
-        await fs.promises.writeFile(target.fsPath, params.content, 'utf8');
+        // The webview only holds text; write the original bytes of the patch it shows.
+        const patch = this.lastPatch?.text === params.content ? this.lastPatch.bytes : undefined;
+        await fs.promises.writeFile(target.fsPath, patch ?? params.content);
         return { ok: true, path: target.fsPath };
       }
       case GIT_METHODS.pickFolder: {
@@ -619,7 +649,13 @@ export function revisionUri(sha: string, path: string): vscode.Uri {
   });
 }
 
+/** Workspace storage key of a repository's unfinished commit. */
+function draftKey(root: string): string {
+  return `lattice.git.draft:${root}`;
+}
+
 const NON_MUTATION_METHODS = new Set<string>([
+  GIT_METHODS.saveDraft,
   GIT_METHODS.init,
   GIT_METHODS.state,
   GIT_METHODS.log,
@@ -632,6 +668,7 @@ const NON_MUTATION_METHODS = new Set<string>([
   GIT_METHODS.remotes,
   GIT_METHODS.openFile,
   GIT_METHODS.branchesContaining,
+  GIT_METHODS.commitSignature,
   GIT_METHODS.resolveRevision,
   GIT_METHODS.rebasePlan,
   GIT_METHODS.createPatch,

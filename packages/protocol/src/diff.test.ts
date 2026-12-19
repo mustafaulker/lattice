@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPatch, parseUnifiedDiff } from './diff';
+import { buildLinePatch, buildPatch, parseUnifiedDiff } from './diff';
 
 const MODIFIED = `diff --git a/src/app.ts b/src/app.ts
 index 1111111..2222222 100644
@@ -103,5 +103,52 @@ index 111..222 100644
     const [file] = parseUnifiedDiff(raw);
     expect(file!.oldPath).toBe('a b.txt');
     expect(file!.newPath).toBe('a b.txt');
+  });
+});
+
+describe('hunk ids', () => {
+  it('change with the content of the hunk', () => {
+    const [before] = parseUnifiedDiff(MODIFIED);
+    const [after] = parseUnifiedDiff(MODIFIED.replace('const b = 3;', 'const b = 4;'));
+    expect(after!.hunks[0]!.id).not.toBe(before!.hunks[0]!.id);
+    expect(after!.hunks[1]!.id).toBe(before!.hunks[1]!.id);
+  });
+});
+
+describe('buildLinePatch', () => {
+  // Lines: 0 ` one`, 1 `-two`, 2 marker, 3 `+TWO`, 4 `+three`, 5 marker.
+  const raw = `diff --git a/a.txt b/a.txt
+index 1111111..2222222 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,2 +1,3 @@
+ one
+-two
+\\ No newline at end of file
++TWO
++three
+\\ No newline at end of file
+`;
+  const build = (lines: number[], direction: 'stage' | 'unstage') => {
+    const [file] = parseUnifiedDiff(raw);
+    const patch = buildLinePatch(file!, [{ hunkId: file!.hunks[0]!.id, lines }], direction);
+    return patch.split('\n').slice(5, -1);
+  };
+  const marker = '\\ No newline at end of file';
+
+  it('gives a kept last line its newline when a line is added after it', () => {
+    expect(build([4], 'stage')).toEqual([' one', '-two', marker, '+two', '+three', marker]);
+  });
+
+  it('leaves out the changes that the patched side does not have', () => {
+    expect(build([1], 'stage')).toEqual([' one', '-two', marker]);
+    expect(build([3], 'unstage')).toEqual([' one', '+TWO', ' three', marker]);
+    expect(build([1], 'unstage')).toEqual([' one', '-two', ' TWO', ' three', marker]);
+  });
+
+  it('returns nothing for an unknown hunk or a context line', () => {
+    const [file] = parseUnifiedDiff(raw);
+    expect(buildLinePatch(file!, [{ hunkId: 'h0:1:1', lines: [1] }])).toBe('');
+    expect(build([0], 'stage')).toEqual([]);
   });
 });

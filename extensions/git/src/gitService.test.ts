@@ -1,10 +1,14 @@
+import { delimiter, dirname, basename } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  batchPaths,
+  findOnPath,
   parseBlame,
   parseLog,
   parseNameStatusZ,
   parseNumstat,
   parseRefs,
+  parseRemotes,
   parseStashList,
   parseStatusV2,
 } from './gitService';
@@ -192,5 +196,39 @@ describe('parseNameStatusZ and parseNumstat', () => {
     expect(stats.get('src/new.ts')).toEqual({ additions: null, deletions: null, binary: true });
     const numeric = parseNumstat('5\t2\t\0src/old.ts\0src/new.ts\0');
     expect(numeric.get('src/new.ts')).toEqual({ additions: 5, deletions: 2, binary: false });
+  });
+});
+
+describe('parseRemotes', () => {
+  it('reads partial clones and URLs with spaces', () => {
+    const raw = [
+      'origin\thttps://example.com/a.git (fetch) [blob:none]',
+      'origin\thttps://example.com/a.git (push)',
+      'local\tC:/My Repos/a.git (fetch)',
+      'local\tC:/My Repos/a.git (push)',
+    ].join('\n');
+    expect(parseRemotes(raw)).toEqual([
+      { name: 'origin', url: 'https://example.com/a.git' },
+      { name: 'local', url: 'C:/My Repos/a.git' },
+    ]);
+  });
+});
+
+describe('batchPaths', () => {
+  it('splits long lists, drops repeats and marks pattern characters', () => {
+    expect(batchPaths(['a.ts', 'a.ts', '', ':b.ts', '[id].tsx'])).toEqual([
+      ['a.ts', ':(literal):b.ts', ':(literal)[id].tsx'],
+    ]);
+    expect(batchPaths(['aaaa', 'bbbb', 'cccc'], 14)).toEqual([['aaaa', 'bbbb'], ['cccc']]);
+    expect(batchPaths([])).toEqual([]);
+  });
+});
+
+describe('findOnPath', () => {
+  it('ignores relative entries, which would resolve inside the repository', async () => {
+    const folder = dirname(process.execPath);
+    const name = basename(process.execPath);
+    expect(await findOnPath(name, ['.', '', 'bin', `"${folder}"`].join(delimiter))).toBeTruthy();
+    expect(await findOnPath('vitest.config.mts', ['.', ''].join(delimiter))).toBeUndefined();
   });
 });

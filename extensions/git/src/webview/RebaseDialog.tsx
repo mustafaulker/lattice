@@ -1,6 +1,8 @@
-import { useState } from 'react';
-import type { GitInteractiveRebaseParams, GitRebasePlan, GitRebaseStep } from '@lattice/protocol';
-import { Button, Icon, IconButton, useEscapeKey } from '@lattice/ui/core';
+import { useEffect, useRef, useState } from 'react';
+import type { GitRebasePlan, GitRebaseStep } from '@lattice/protocol';
+import { GIT_METHODS } from '@lattice/protocol';
+import { Button, Icon, IconButton, bridge, useEscapeKey } from '@lattice/ui/core';
+import { useGit } from './store';
 import { displayTime, shortSha } from './format';
 
 type Action = GitRebaseStep['action'];
@@ -15,19 +17,40 @@ interface Row {
 }
 
 /** Edits the todo list of a local interactive rebase before it starts. */
-export function RebaseDialog({
-  plan,
-  onClose,
-  onSubmit,
-}: {
-  plan: GitRebasePlan;
-  onClose: () => void;
-  onSubmit: (params: GitInteractiveRebaseParams) => Promise<void>;
-}) {
+export function RebaseDialog({ plan }: { plan: GitRebasePlan }) {
   const [rows, setRows] = useState<Row[]>(() =>
     plan.commits.map((commit) => ({ ...commit, action: 'pick', message: '' })),
   );
   const [busy, setBusy] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const asking = useRef(false);
+
+  useEffect(() => {
+    const previous = document.activeElement;
+    dialogRef.current?.querySelector('select')?.focus();
+    return () => {
+      if (previous instanceof HTMLElement) previous.focus();
+    };
+  }, []);
+
+  const edited = rows.some((row, index) => row.action !== 'pick' || row.sha !== plan.commits[index]?.sha);
+  const close = async () => {
+    if (busy || asking.current) return;
+    asking.current = true;
+    try {
+      const confirmed =
+        !edited ||
+        (await bridge.request<boolean>(GIT_METHODS.confirm, {
+          title: 'Discard this rebase plan?',
+          detail: 'The order, actions and messages you chose are lost.',
+          confirmLabel: 'Discard',
+        }));
+      if (confirmed) useGit.getState().closeRebase();
+    } finally {
+      asking.current = false;
+    }
+  };
+  const onClose = () => void close();
 
   useEscapeKey(true, onClose);
 
@@ -53,7 +76,7 @@ export function RebaseDialog({
     if (invalidSquash) return;
     setBusy(true);
     try {
-      await onSubmit({
+      await useGit.getState().interactiveRebase({
         base: plan.base,
         root: plan.root,
         steps: rows.map<GitRebaseStep>((row) => ({
@@ -77,7 +100,13 @@ export function RebaseDialog({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="git-modal" role="dialog" aria-modal="true" aria-label="Interactive Rebase">
+      <div
+        ref={dialogRef}
+        className="git-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Interactive Rebase"
+      >
         <div className="git-modal-head">
           <Icon name="git-merge" size={14} />
           <span>Interactive Rebase</span>

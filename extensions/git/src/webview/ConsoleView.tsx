@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { Button, EmptyState, Icon, IconButton, Loading } from '@lattice/ui/core';
 import { useGit } from './store';
 import { displayTime } from './format';
@@ -9,7 +9,7 @@ export function ConsoleView() {
   useGit((state) => state.config.ui.relativeDates);
   const entries = useGit((state) => state.consoleEntries);
   const loading = useGit((state) => state.consoleLoading);
-  const [command, setCommand] = useState('');
+  const command = useGit((state) => state.consoleInput);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // The tab is opened and re-activated through store helpers that already
@@ -22,7 +22,6 @@ export function ConsoleView() {
   const run = () => {
     const line = command.trim();
     if (!line || loading) return;
-    setCommand('');
     void useGit.getState().runConsole(line);
   };
 
@@ -77,7 +76,7 @@ export function ConsoleView() {
           value={command}
           placeholder="status"
           spellCheck={false}
-          onChange={(event) => setCommand(event.target.value)}
+          onChange={(event) => useGit.getState().setText('consoleInput', event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault();
