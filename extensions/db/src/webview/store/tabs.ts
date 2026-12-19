@@ -1,14 +1,14 @@
 import type { SavedTab } from '@lattice/protocol';
-import { DB_METHODS } from '@lattice/protocol';
+import { DB_KINDS, DB_METHODS } from '@lattice/protocol';
 import { bridge } from '@lattice/ui/core';
 import { newId, plural, type Slice } from './core';
-import { pendingChanges } from './rows';
+import { NO_CHANGES, pendingChanges } from './rows';
 import { toSavedTab } from './session';
-import type { DbTab } from './types';
+import type { DbTab, RedisTab } from './types';
 
 type Keys = 'tabs' | 'activeTabId' | 'closed' | 'activateTab' | 'closeTab' | 'reopenTab';
 
-const MAX_CLOSED = 20;
+export const MAX_CLOSED = 20;
 
 export const tabSlice: Slice<Keys> = (set, get) => ({
   tabs: [],
@@ -65,8 +65,9 @@ export const tabSlice: Slice<Keys> = (set, get) => ({
     const [last, ...closed] = get().closed;
     if (!last || last.kind !== 'console') return;
     set({ closed });
-    const known = get().connections.some((item) => item.profile.id === last.connectionId);
-    const connectionId = known ? last.connectionId : get().activeId;
+    const usable = get().connections.filter(({ profile }) => DB_KINDS[profile.kind].dialect);
+    const find = (id: string | null) => usable.find(({ profile }) => profile.id === id);
+    const connectionId = (find(last.connectionId) ?? find(get().activeId) ?? usable[0])?.profile.id;
     if (!connectionId) {
       set({ closed: [last, ...closed] });
       get().toast('warning', 'Add a connection first.');
@@ -78,6 +79,34 @@ export const tabSlice: Slice<Keys> = (set, get) => ({
     get().activateTab(tab.id);
   },
 });
+
+/** Whether text was typed for the selected key and not saved. */
+export function hasDraft(tab: RedisTab): boolean {
+  return tab.draft !== null || Object.values(tab.fields).some(({ text, original }) => text !== original);
+}
+
+/** A tab without the rows or keys of a database that its connection no longer leads to. */
+export function emptied(tab: DbTab): DbTab {
+  if (tab.kind === 'table') {
+    const error = 'The connection has changed. Reload to see its rows.';
+    return { ...tab, ...NO_CHANGES, data: null, offset: 0, selectedRow: null, loading: false, error };
+  }
+  return tab.kind === 'redis' ? { ...tab, ...NO_KEYS } : tab;
+}
+
+const NO_KEYS = {
+  keys: [],
+  cursor: null,
+  done: false,
+  loading: false,
+  selectedKey: null,
+  value: null,
+  valueLoading: false,
+  ttlDraft: '',
+  draft: null,
+  fields: {},
+  dbSearch: null,
+} satisfies Partial<RedisTab>;
 
 /** What closing a tab would lose, or null when nothing is at stake. */
 export function unsavedWork(tab: DbTab): { detail: string; action: string } | null {
@@ -91,7 +120,7 @@ export function unsavedWork(tab: DbTab): { detail: string; action: string } | nu
     const count = pendingChanges(tab);
     if (count > 0) return { detail: `${plural(count, 'row change')} not submitted yet.`, action: 'Discard' };
   }
-  if (tab.kind === 'redis' && tab.draft) {
+  if (tab.kind === 'redis' && hasDraft(tab)) {
     return { detail: `Changes to “${tab.selectedKey}” are not saved.`, action: 'Discard' };
   }
   return null;

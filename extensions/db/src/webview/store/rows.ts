@@ -1,6 +1,8 @@
 import type { EditRequest, PendingEdit } from '@lattice/protocol';
 import type { DraftRow, TableTab } from './types';
 
+export const NO_CHANGES = { edits: {}, inserts: [], deletes: {} };
+
 /**
  * Stable key of a grid row. Rows move when the user filters, sorts or deletes, so a selection or an
  * edit must never refer to a position.
@@ -24,8 +26,14 @@ export function draftIdOf(key: string): string | null {
 
 /** Number of rows with changes that are not in the database yet. */
 export function pendingChanges(tab: Pick<TableTab, 'edits' | 'inserts' | 'deletes'>): number {
-  const changed = Object.keys(tab.edits).filter((rowId) => !tab.deletes.includes(rowId));
-  return changed.length + tab.inserts.length + tab.deletes.length;
+  const changed = Object.keys(tab.edits).filter((rowId) => !tab.deletes[rowId]);
+  return changed.length + tab.inserts.length + Object.keys(tab.deletes).length;
+}
+
+/** The loaded values of a row by column, or undefined when it is not on this page. */
+export function loadedRow(tab: TableTab, rowId: string): Record<string, string | null> | undefined {
+  const row = tab.data?.rows[tab.data.rowIds.indexOf(rowId)];
+  return row && Object.fromEntries(tab.data!.columns.map(({ name }, index) => [name, row[index] ?? null]));
 }
 
 /** The loaded value of a cell, or undefined when the row is not on this page. */
@@ -53,7 +61,7 @@ export function withCell(
 export function editRequest(tab: TableTab): EditRequest | null {
   if (!tab.data) return null;
   const updates = Object.entries(tab.edits)
-    .filter(([rowId]) => !tab.deletes.includes(rowId))
+    .filter(([rowId]) => !tab.deletes[rowId])
     .map(([rowId, cells]): PendingEdit => {
       const columns = Object.entries(cells);
       return {
@@ -63,7 +71,11 @@ export function editRequest(tab: TableTab): EditRequest | null {
         original: Object.fromEntries(columns.map(([column, cell]) => [column, cell.original])),
       };
     });
-  const deletes = tab.deletes.map((rowId): PendingEdit => ({ kind: 'delete', rowId }));
+  const deletes = Object.entries(tab.deletes).map(([rowId, original]): PendingEdit => ({
+    kind: 'delete',
+    rowId,
+    original,
+  }));
   const inserts = tab.inserts.map(({ values }): PendingEdit => ({ kind: 'insert', values }));
   return {
     connectionId: tab.connectionId,

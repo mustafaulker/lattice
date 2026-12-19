@@ -29,6 +29,8 @@ export function CellEditor({
   const [field] = useState(() => fieldFor(type, value, hasChoices));
   const changed = useRef(false);
   const closed = useRef(false);
+  // Kept after the field is gone, because closing may come later.
+  const dateInput = useRef<HTMLInputElement | null>(null);
 
   const change = (next: string) => {
     changed.current = true;
@@ -37,6 +39,8 @@ export function CellEditor({
   const close = (save: boolean) => {
     if (closed.current) return;
     closed.current = true;
+    // A date that is only half typed reads as empty.
+    if (dateInput.current?.validity.badInput) return onCancel();
     const text = draft === '' && (value === null || field === 'date') ? null : draft;
     if (!save || !changed.current || text === value) onCancel();
     else onCommit(text === null ? null : applyTextEdit(value ?? '', text));
@@ -78,7 +82,15 @@ export function CellEditor({
           <option value="false">false</option>
         </select>
       ) : field === 'date' ? (
-        <input {...shared} type="date" value={draft} onChange={(event) => change(event.target.value)} />
+        <input
+          {...shared}
+          ref={(element) => {
+            dateInput.current ??= element;
+          }}
+          type="date"
+          value={draft}
+          onChange={(event) => change(event.target.value)}
+        />
       ) : field === 'text' ? (
         <textarea
           {...shared}

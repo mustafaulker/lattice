@@ -24,6 +24,11 @@ const SESSION_KEY = 'lattice.db.session';
 /** Every profile memento; a profile lives in exactly one of them. */
 const SCOPES: ConnectionScope[] = ['workspace', 'global'];
 
+interface StoredSession extends DbSession {
+  /** The window that wrote it. */
+  writer?: string;
+}
+
 export class ConnectionStore {
   private workspaceAvailable = false;
 
@@ -287,12 +292,32 @@ export class ConnectionStore {
   }
 
   session(): DbSession | undefined {
-    return this.sessionMemento.get<DbSession>(SESSION_KEY);
+    const stored = this.sessionMemento.get<StoredSession>(SESSION_KEY);
+    this.sessionWriter = stored?.writer;
+    return stored;
   }
 
+  /**
+   * Windows without a folder share one entry. The queries that another one stored there stay
+   * reachable as closed consoles.
+   */
   async setSession(session: DbSession): Promise<void> {
-    await this.sessionMemento.update(SESSION_KEY, session);
+    const stored = this.workspaceAvailable ? undefined : this.sessionMemento.get<StoredSession>(SESSION_KEY);
+    let { closed } = session;
+    if (stored && stored.writer !== this.windowId && stored.writer !== this.sessionWriter) {
+      const known = new Set([...session.tabs, ...closed].map(({ id }) => id));
+      const others = [...stored.tabs, ...stored.closed].filter(
+        (tab) => tab.kind === 'console' && tab.sql.trim() && !known.has(tab.id),
+      );
+      closed = [...closed, ...others].slice(0, 40);
+    }
+    const next: StoredSession = { ...session, closed, writer: this.windowId };
+    await this.sessionMemento.update(SESSION_KEY, next);
   }
+
+  private readonly windowId = crypto.randomUUID();
+  /** The window whose session was restored here. */
+  private sessionWriter?: string;
 
   savedQueries(): SavedQuery[] {
     return this.context.globalState.get<SavedQuery[]>(SAVED_KEY) ?? [];

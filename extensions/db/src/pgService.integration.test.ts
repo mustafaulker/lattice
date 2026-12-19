@@ -236,6 +236,28 @@ describe.skipIf(!enabled)('PgService against a real PostgreSQL container', () =>
     expect(await countOrders()).toBe('4');
   });
 
+  it('protects what follows a commit or rollback in a manual script', async () => {
+    const run = (sql: string) =>
+      service!.execute({ connectionId: profile!.id, sessionId: 'script', sql, mode: 'manual' });
+    expect((await run('rollback; delete from public.orders')).transactionOpen).toBe(true);
+    await service!.rollback('script');
+    expect(await countOrders()).toBe('4');
+  });
+
+  it('runs a query that writes for all of its rows', async () => {
+    await service!.pool.query(`
+      drop table if exists public.done; create table public.done (n int);
+      create or replace function public.mark(n int) returns int language sql volatile
+        as 'insert into public.done values (n) returning n'`);
+    const sql = 'select mark(n) from generate_series(1, 30) n';
+    const params = { connectionId: profile!.id, sessionId: 'writer', sql, mode: 'auto' as const };
+    const { results } = await service!.execute({ ...params, maxRows: 10 });
+    expect(results[0]).toMatchObject({ rowCount: 30, truncated: true });
+    const done = await service!.pool.query('select count(*)::int as n from public.done');
+    expect(done.rows[0].n).toBe(30);
+    await service!.closeSession('writer');
+  });
+
   it('never commits by itself when the mode changes', async () => {
     const run = (sql: string, mode: 'auto' | 'manual') =>
       service!.execute({ connectionId: profile!.id, sessionId: 'tx3', sql, mode });
@@ -322,7 +344,7 @@ describe.skipIf(!enabled)('PgService against a real PostgreSQL container', () =>
       service!.execute({ connectionId: profile!.id, sessionId: 'dropped', sql, mode: 'manual' });
     const pid = (await run('select pg_backend_pid()::text')).results[0]!.rows[0]![0];
     await service!.pool.query('select pg_terminate_backend($1)', [pid]);
-    await expect(run('select 1')).rejects.toThrow();
+    await expect(run('select 1')).rejects.toThrow(/rolled back/);
     expect(service!.transactionOpen('dropped')).toBe(false);
     expect((await run('select 1')).results[0]!.rows[0]![0]).toBe('1');
     await service!.rollback('dropped');
@@ -393,19 +415,27 @@ describe.skipIf(!enabled)('PgService against a real PostgreSQL container', () =>
       });
     await edit('120.50', '121.50');
     await expect(edit('120.50', '1.00')).rejects.toThrow(/changed or deleted/);
+    const remove = (total: string) =>
+      service!.submitEdits({
+        ...orderEdit,
+        edits: [{ kind: 'delete', rowId: '["1"]', original: { id: '1', customer_id: '1', total } }],
+      });
+    await expect(remove('120.50')).rejects.toThrow(/changed or deleted/);
     await edit('121.50', '120.50');
   });
 
   it('recognizes an unchanged value of any type', async () => {
     await service!.pool.query(`
-      drop table if exists public.kinds; drop domain if exists public.flag;
+      drop table if exists public.kinds; drop domain if exists public.flag; drop type if exists public.pair;
+      create type public.pair as (a int, b int);
       create domain public.flag as boolean;
       create table public.kinds (id int primary key, code char(6), ip inet, net cidr, ok boolean, mark public.flag,
         at timestamptz, day date, span interval, price money, ratio float8, exact numeric, doc json, docb jsonb,
-        raw bytea, tags text[], place point, note text, empty text, missing text, word text, area xml);
+        raw bytea, tags text[], place point, note text, empty text, missing text, word text, area xml,
+        pair public.pair);
       insert into public.kinds values (1, 'ab', '10.0.0.1', '10.0.0.0/8', true, false, '2026-01-02 03:04:05.678901+00',
         '2026-01-02', '1 day 02:03:04', 12.5, 0.1, 1.500, '{"a" :  1}', '{"a":1}', '\\xdeadbeef', '{a,"b c"}',
-        '(1,2)', E'line\r\nnext', '', null, 'true', '<a/>')`);
+        '(1,2)', E'line\r\nnext', '', null, 'true', '<a/>', row(null, 1))`);
     const page = { connectionId: profile!.id, schema: 'public', table: 'kinds' };
     const loaded = await service!.tableData(page);
     const original = Object.fromEntries(
@@ -418,6 +448,8 @@ describe.skipIf(!enabled)('PgService against a real PostgreSQL container', () =>
     });
     expect(result.updated).toBe(1);
     expect((await service!.tableData(page)).rows).toEqual(loaded.rows);
+    const deletion = { kind: 'delete' as const, rowId: loaded.rowIds[0]!, original };
+    expect((await service!.submitEdits({ ...page, pkColumns: ['id'], edits: [deletion] })).deleted).toBe(1);
   });
 
   it('never changes several rows through one key', async () => {

@@ -30,8 +30,8 @@ export function toSavedTab(tab: DbTab): SavedTab | null {
       };
     }
     case 'redis': {
-      const { db, filter, typeFilter, selectedKey, draft } = tab;
-      return { kind: tab.kind, id, title, connectionId, db, filter, typeFilter, selectedKey, draft };
+      const { db, filter, typeFilter, selectedKey, draft, fields } = tab;
+      return { kind: tab.kind, id, title, connectionId, db, filter, typeFilter, selectedKey, draft, fields };
     }
     case 'redis-console':
       return { kind: tab.kind, id, title, connectionId, db: tab.db, command: tab.command };

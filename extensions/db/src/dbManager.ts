@@ -32,6 +32,7 @@ import type {
   TableDataParams,
   TableDataResult,
   TestConnectionResult,
+  TransactionResult,
   ValueLookupParams,
 } from '@lattice/protocol';
 import { DB_KINDS, redactPasswords } from '@lattice/protocol';
@@ -76,22 +77,32 @@ export class DbManager {
     const existing = this.services.get(id);
     if (existing) return this.state(existing);
     // A second click while the first is still connecting must not open a second pool.
-    const pending = this.connecting.get(id) ?? this.open(id).finally(() => this.connecting.delete(id));
+    const running = this.connecting.get(id);
+    if (running) return this.state(await running);
+    const pending = this.open(id, () => this.connecting.get(id) === pending);
     this.connecting.set(id, pending);
-    return this.state(await pending);
+    try {
+      return this.state(await pending);
+    } finally {
+      if (this.connecting.get(id) === pending) this.connecting.delete(id);
+    }
   }
 
-  private async open(id: string): Promise<DbService> {
+  /** `isWanted` turns false when the connection is changed or closed in the meantime. */
+  private async open(id: string, isWanted: () => boolean): Promise<DbService> {
     const profile = this.store.get(id);
     if (!profile) throw new Error('Connection profile not found.');
     const service = await this.createService(profile, await this.store.password(id));
+    let version: string;
     try {
       await service.connect();
-      this.versions.set(id, await service.version());
+      version = await service.version();
+      if (!isWanted()) throw new Error('The connection was changed or closed while it was opening.');
     } catch (error) {
       await service.dispose();
       throw error;
     }
+    this.versions.set(id, version);
     this.services.set(id, service);
     await this.store.setLastConnectionId(id);
     return service;
@@ -103,6 +114,7 @@ export class DbManager {
   }
 
   async disconnect(id: string): Promise<void> {
+    this.connecting.delete(id);
     const service = this.services.get(id);
     if (!service) return;
     this.services.delete(id);
@@ -179,12 +191,11 @@ export class DbManager {
         rowCount: 0,
         error: message,
       });
-      const service = this.consoles().find(({ profile }) => profile.id === params.connectionId);
       return {
         results: (error as { results?: QueryResult[] }).results ?? [],
         durationMs,
         error: message,
-        transactionOpen: !!service?.transactionOpen(params.sessionId),
+        transactionOpen: this.transactionOpen(params.connectionId, params.sessionId),
       };
     }
   }
@@ -202,21 +213,32 @@ export class DbManager {
     await service?.closeSession(params.sessionId);
   }
 
-  /** Ends every console, for example when the tool window closes. */
-  async closeSessions(): Promise<void> {
-    await Promise.all(this.consoles().map((service) => service.closeSessions()));
+  /** Ends every console, for example when the tool window closes. Returns how many transactions that ended. */
+  async closeSessions(): Promise<number> {
+    const counts = await Promise.all(this.consoles().map((service) => service.closeSessions()));
+    return counts.reduce((sum, count) => sum + count, 0);
   }
 
   async cancel(params: { connectionId: string; sessionId: string }): Promise<boolean> {
     return this.console(params.connectionId).cancel(params.sessionId);
   }
 
-  async commit(params: CommitTransactionParams): Promise<void> {
-    return this.console(params.connectionId).commit(params.sessionId);
+  async endTransaction(
+    { connectionId, sessionId }: CommitTransactionParams,
+    command: 'commit' | 'rollback',
+  ): Promise<TransactionResult> {
+    let error: string | undefined;
+    try {
+      await this.console(connectionId)[command](sessionId);
+    } catch (cause) {
+      error = describeError(cause);
+    }
+    return { transactionOpen: this.transactionOpen(connectionId, sessionId), error };
   }
 
-  async rollback(params: CommitTransactionParams): Promise<void> {
-    return this.console(params.connectionId).rollback(params.sessionId);
+  private transactionOpen(connectionId: string, sessionId: string): boolean {
+    const service = this.consoles().find(({ profile }) => profile.id === connectionId);
+    return !!service?.transactionOpen(sessionId);
   }
 
   async search(id: string, params: DbSearchParams): Promise<DbSearchResult> {

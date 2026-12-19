@@ -28,7 +28,13 @@ import type {
   ToWebview,
   UiConfig,
 } from '@lattice/protocol';
-import { DB_KINDS, DB_METHODS, insertStatements, normalizeUiConfig } from '@lattice/protocol';
+import {
+  connectionTarget,
+  DB_KINDS,
+  DB_METHODS,
+  insertStatements,
+  normalizeUiConfig,
+} from '@lattice/protocol';
 import { ConnectionStore } from './connectionStore';
 import { DbManager } from './dbManager';
 import { Importer } from './importer';
@@ -105,8 +111,10 @@ export class DbPanel {
 
   private async onMessage(message: ToHost): Promise<void> {
     if (message.kind === 'ready') {
+      // A window that loads again has lost its consoles, so nobody could end their transactions.
+      const rolledBack = this.ready ? await this.manager.closeSessions() : 0;
       this.ready = true;
-      this.postEvent('db/init', await this.initPayload());
+      this.postEvent('db/init', { ...(await this.initPayload()), rolledBack } satisfies DbInitPayload);
       for (const item of this.pending.splice(0)) this.postEvent(item.event, item.payload);
       return;
     }
@@ -165,9 +173,7 @@ export class DbPanel {
         const profile = await this.store.save(input);
         // A rename or a scope move leaves the live pool valid; only a changed
         // target or a new password needs a fresh connection.
-        const needsReconnect =
-          !before || input.password !== undefined || connectionTargetChanged(before, profile);
-        if (needsReconnect && this.manager.connectionState(profile.id).connected) {
+        if (!before || input.password !== undefined || needsConnection(before, profile)) {
           await this.manager.disconnect(profile.id);
         }
         return {
@@ -219,17 +225,11 @@ export class DbPanel {
           sessionId: String(p.sessionId),
         });
       case DB_METHODS.commit:
-        await this.manager.commit({
-          connectionId: String(p.connectionId),
-          sessionId: String(p.sessionId),
-        });
-        return { ok: true };
       case DB_METHODS.rollback:
-        await this.manager.rollback({
-          connectionId: String(p.connectionId),
-          sessionId: String(p.sessionId),
-        });
-        return { ok: true };
+        return this.manager.endTransaction(
+          { connectionId: String(p.connectionId), sessionId: String(p.sessionId) },
+          method === DB_METHODS.commit ? 'commit' : 'rollback',
+        );
       case DB_METHODS.fetchMore:
         return this.manager.fetchMore({
           connectionId: String(p.connectionId),
@@ -478,22 +478,11 @@ export function readConfig(): DbConfig {
   };
 }
 
-/** Fields that decide where the connection points; a change needs a new pool. */
-function connectionTargetChanged(before: ConnectionProfile, after: ConnectionProfile): boolean {
-  const target = ({
-    kind,
-    host,
-    port,
-    file,
-    database,
-    redisDatabase,
-    user,
-    ssl,
-    sslCaPath,
-    readOnly,
-  }: ConnectionProfile) =>
-    JSON.stringify([kind, host, port, file, database, redisDatabase, user, ssl, sslCaPath, readOnly]);
-  return target(before) !== target(after);
+/** Whether a change needs a new connection. */
+function needsConnection(before: ConnectionProfile, after: ConnectionProfile): boolean {
+  const access = ({ user, ssl, sslCaPath, readOnly }: ConnectionProfile) =>
+    JSON.stringify([user, ssl, sslCaPath, readOnly]);
+  return connectionTarget(before) !== connectionTarget(after) || access(before) !== access(after);
 }
 
 function toCsv(columns: QueryColumn[], rows: (string | null)[][]): string {

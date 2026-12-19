@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { GROUP_COLORS, type RedisEdit } from '@lattice/protocol';
+import { GROUP_COLORS, type RedisEdit, type TextDraft } from '@lattice/protocol';
 import {
   Button,
   ContextMenu,
@@ -74,6 +74,10 @@ export function RedisView({ tab }: { tab: RedisTab }) {
   }, [tab.keys]);
   const toggleBranch = (path: string) => setExpanded((all) => toggleValue(all, path));
   const edit = (change: RedisEdit) => useDb.getState().redisEdit(tab.id, change);
+  const remove = async (name: string, change: RedisEdit) => {
+    const short = name.length > 60 ? `${name.slice(0, 60)}…` : name;
+    if (await useDb.getState().confirm(`Remove “${short}”?`, '', 'Remove')) await edit(change);
+  };
   const string = value?.data.kind === 'string' ? (tab.draft?.text ?? value.data.value) : '';
   const json = useMemo(() => formatJson(string), [string]);
   const lockedReason = value?.truncated
@@ -391,15 +395,18 @@ export function RedisView({ tab }: { tab: RedisTab }) {
                     <div className="db-kv-row" key={field}>
                       <span className="field">{field}</span>
                       <EditableValue
+                        tab={tab}
+                        name={`value:${field}`}
                         value={fieldValue}
-                        onSave={(next) =>
-                          edit({ op: 'hashSet', key: value.key, field, value: next, expected: fieldValue })
+                        onSave={(next, expected) =>
+                          edit({ op: 'hashSet', key: value.key, field, value: next, expected })
                         }
-                        onRemove={() => void edit({ op: 'hashDelete', key: value.key, field })}
+                        onRemove={() => void remove(field, { op: 'hashDelete', key: value.key, field })}
                       />
                     </div>
                   ))}
                   <AddRow
+                    tab={tab}
                     one="field"
                     two="value"
                     onAdd={(field, next) => edit({ op: 'hashAdd', key: value.key, field, value: next })}
@@ -412,17 +419,20 @@ export function RedisView({ tab }: { tab: RedisTab }) {
                     <div className="db-kv-row" key={index}>
                       <span className="field">{index}</span>
                       <EditableValue
+                        tab={tab}
+                        name={`value:${index}`}
                         value={item}
-                        onSave={(next) =>
-                          edit({ op: 'listSet', key: value.key, index, value: next, expected: item })
+                        onSave={(next, expected) =>
+                          edit({ op: 'listSet', key: value.key, index, value: next, expected })
                         }
                         onRemove={() =>
-                          void edit({ op: 'listRemove', key: value.key, index, expected: item })
+                          void remove(item, { op: 'listRemove', key: value.key, index, expected: item })
                         }
                       />
                     </div>
                   ))}
                   <AddRow
+                    tab={tab}
                     one="push to tail"
                     onAdd={(item) => edit({ op: 'listPush', key: value.key, value: item, position: 'tail' })}
                   />
@@ -434,13 +444,16 @@ export function RedisView({ tab }: { tab: RedisTab }) {
                     <div className="db-kv-row" key={item}>
                       <span className="field">member</span>
                       <EditableValue
+                        tab={tab}
+                        name={`value:${item}`}
                         value={item}
                         onSave={(next) => edit({ op: 'setReplace', key: value.key, member: item, next })}
-                        onRemove={() => void edit({ op: 'setRemove', key: value.key, member: item })}
+                        onRemove={() => void remove(item, { op: 'setRemove', key: value.key, member: item })}
                       />
                     </div>
                   ))}
                   <AddRow
+                    tab={tab}
                     one="new member"
                     onAdd={(member) => edit({ op: 'setAdd', key: value.key, member })}
                   />
@@ -452,8 +465,10 @@ export function RedisView({ tab }: { tab: RedisTab }) {
                     <div className="db-kv-row" key={item.value}>
                       <EditableValue
                         className="field score"
+                        tab={tab}
+                        name={`value:${item.value}`}
                         value={item.score}
-                        onSave={async (next) => {
+                        onSave={async (next, expected) => {
                           const score = parseScore(next);
                           return (
                             score !== null &&
@@ -462,7 +477,7 @@ export function RedisView({ tab }: { tab: RedisTab }) {
                               key: value.key,
                               member: item.value,
                               score,
-                              expected: item.score,
+                              expected,
                             })
                           );
                         }}
@@ -475,7 +490,9 @@ export function RedisView({ tab }: { tab: RedisTab }) {
                           type="button"
                           className="lat-iconbtn db-kv-remove"
                           title="Remove member"
-                          onClick={() => void edit({ op: 'zsetRemove', key: value.key, member: item.value })}
+                          onClick={() =>
+                            void remove(item.value, { op: 'zsetRemove', key: value.key, member: item.value })
+                          }
                         >
                           <Icon name="trash" size={11} />
                         </button>
@@ -483,6 +500,7 @@ export function RedisView({ tab }: { tab: RedisTab }) {
                     </div>
                   ))}
                   <AddRow
+                    tab={tab}
                     one="member"
                     two="score"
                     onAdd={async (member, text) => {
@@ -644,43 +662,52 @@ function formatBytes(value: number): string {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** A value that turns into a field on double click. The field stays open until its text is saved. */
+/**
+ * A value that turns into a field on double click. The text is kept in the store until it is saved,
+ * together with the value it replaces: reloading the key must not point it at another one.
+ */
 function EditableValue({
+  tab,
+  name,
   value,
   className,
   onSave,
   onRemove,
 }: {
+  tab: RedisTab;
+  name: string;
   value: string;
   className?: string;
   /** Resolves to false when nothing was saved. */
-  onSave: (next: string) => Promise<boolean>;
+  onSave: (next: string, expected: string) => Promise<boolean>;
   onRemove?: () => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const next = draft === null ? value : applyTextEdit(value, draft);
+  const draft = tab.fields[name];
+  const setDraft = (next: TextDraft | null) => useDb.getState().setRedisField(tab.id, name, next);
+  const open = () => setDraft({ text: value, original: value });
 
   const save = async () => {
-    if (saving) return;
-    if (next === value) return setDraft(null);
+    if (saving || !draft) return;
+    const next = applyTextEdit(draft.original, draft.text);
+    if (next === draft.original) return setDraft(null);
     setSaving(true);
-    const saved = await onSave(next);
+    const saved = await onSave(next, draft.original);
     setSaving(false);
     if (saved) setDraft(null);
   };
 
   return (
     <span className={`value row-value ${className ?? ''}`}>
-      {draft === null ? (
+      {!draft ? (
         <span
           className="db-kv-text"
           role="button"
           tabIndex={0}
           title="Double-click to edit"
-          onDoubleClick={() => setDraft(value)}
+          onDoubleClick={open}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') setDraft(value);
+            if (event.key === 'Enter') open();
           }}
         >
           {value}
@@ -690,13 +717,13 @@ function EditableValue({
           <textarea
             className="db-kv-input"
             autoFocus
-            rows={Math.min(10, draft.split('\n').length)}
-            value={draft}
+            rows={Math.min(10, draft.text.split('\n').length)}
+            value={draft.text}
             readOnly={saving}
             title="Enter saves, Shift+Enter adds a line, Escape cancels"
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => setDraft({ ...draft, text: event.target.value })}
             onBlur={() => {
-              if (next === value) setDraft(null);
+              if (applyTextEdit(draft.original, draft.text) === draft.original) setDraft(null);
             }}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
@@ -720,7 +747,7 @@ function EditableValue({
           </button>
         </>
       )}
-      {onRemove && draft === null && (
+      {onRemove && !draft && (
         <button type="button" className="lat-iconbtn db-kv-remove" title="Remove" onClick={onRemove}>
           <Icon name="trash" size={11} />
         </button>
@@ -730,29 +757,33 @@ function EditableValue({
 }
 
 function AddRow({
+  tab,
   one,
   two,
   onAdd,
 }: {
+  tab: RedisTab;
   one: string;
   two?: string;
   /** Resolves to false when nothing was added. */
   onAdd: (first: string, second: string) => Promise<boolean>;
 }) {
-  const [first, setFirst] = useState('');
-  const [second, setSecond] = useState('');
+  const first = tab.fields['add:1']?.text ?? '';
+  const second = tab.fields['add:2']?.text ?? '';
+  const setText = (name: string, text: string) =>
+    useDb.getState().setRedisField(tab.id, name, text ? { text, original: '' } : null);
   const submit = async () => {
     if (!first || !(await onAdd(first, second))) return;
-    setFirst('');
-    setSecond('');
+    setText('add:1', '');
+    setText('add:2', '');
   };
-  const field = (text: string, placeholder: string, onChange: (next: string) => void) => (
+  const field = (name: string, text: string, placeholder: string) => (
     <textarea
       className="db-kv-input"
       rows={Math.min(10, text.split('\n').length)}
       value={text}
       placeholder={placeholder}
-      onChange={(event) => onChange(event.target.value)}
+      onChange={(event) => setText(name, event.target.value)}
       onKeyDown={(event) => {
         if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
         event.preventDefault();
@@ -762,8 +793,8 @@ function AddRow({
   );
   return (
     <div className="db-kv-row db-kv-add">
-      {field(first, one, setFirst)}
-      {two && field(second, two, setSecond)}
+      {field('add:1', first, one)}
+      {two && field('add:2', second, two)}
       <button type="button" className="lat-btn" onClick={() => void submit()} disabled={!first}>
         <Icon name="plus" size={12} /> Add
       </button>

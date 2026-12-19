@@ -14,6 +14,7 @@ import type {
   TableDataResult,
   TableFilter,
   TestConnectionResult,
+  TextDraft,
 } from '@lattice/protocol';
 import type { ChartConfig } from '../chartData';
 import type { ActivitySample } from './activity';
@@ -64,7 +65,8 @@ export interface TableTab {
   /** Changed cells by row id and column. */
   edits: Record<string, Record<string, CellEdit>>;
   inserts: DraftRow[];
-  deletes: string[];
+  /** Rows to delete by row id, with the values the user saw. */
+  deletes: Record<string, Record<string, string | null>>;
   filters?: TableFilter[];
   orderBy?: TableOrder;
 }
@@ -139,7 +141,9 @@ export interface RedisTab {
   valueLoading: boolean;
   ttlDraft: string;
   /** Text of a string key the user has changed but not saved, with the text it started from. */
-  draft: { text: string; original: string } | null;
+  draft: TextDraft | null;
+  /** Unsaved text in the fields of a hash, list, set or sorted set, by `fieldName`. */
+  fields: Record<string, TextDraft>;
   /** Matches from the other logical databases, when a search has run. */
   dbSearch: RedisDatabaseSearchState | null;
 }

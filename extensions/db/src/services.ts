@@ -47,10 +47,12 @@ export interface ConsoleService extends DbService {
   cancel(sessionId: string): Promise<boolean>;
   commit(sessionId: string): Promise<void>;
   rollback(sessionId: string): Promise<void>;
+  /** Also right after a failed commit. */
   transactionOpen(sessionId: string): boolean;
   /** Ends a console; an open transaction is rolled back. */
   closeSession(sessionId: string): Promise<void>;
-  closeSessions(): Promise<void>;
+  /** Ends every console and returns how many open transactions were rolled back. */
+  closeSessions(): Promise<number>;
 }
 
 /** A relational database: catalog, table data and row edits besides the consoles. */
@@ -60,7 +62,7 @@ export interface SqlService extends ConsoleService {
   tableData(params: TableDataParams): Promise<TableDataResult>;
   previewEdits(params: EditRequest): Promise<EditPreview>;
   /**
-   * Applies all edits or none. An update is refused when a changed column no longer holds its
+   * Applies all edits or none. An update or delete is refused when a column no longer holds its
    * `original` text, and every edit must reach exactly one row.
    */
   submitEdits(params: EditRequest): Promise<EditResult>;
@@ -112,6 +114,8 @@ export const MESSAGES = {
     'The connection was lost and the open transaction was rolled back. Nothing was run; run it again to continue.',
   lostSettings:
     'The connection was lost, and with it the session settings and temporary tables. Nothing was run; run it again to continue.',
+  endedTransaction: 'The open transaction was rolled back.',
+  endedSettings: 'The settings and temporary tables of this console are gone.',
   busy: 'A query is already running in this console.',
   stillRunning: 'A query is still running in this console.',
   cancelled: 'The run was cancelled.',

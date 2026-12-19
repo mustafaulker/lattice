@@ -3,6 +3,7 @@ import type { DbCatalog, DbConfig } from '@lattice/protocol';
 import { DEFAULT_UI_CONFIG } from '@lattice/protocol';
 import { connectionSlice } from './connections';
 import { consoleSlice } from './console';
+import { plural } from './core';
 import { groupSlice } from './groups';
 import { importSlice } from './imports';
 import { redisSlice } from './redis';
@@ -49,6 +50,9 @@ export const useDb = create<DbUiState>((set, get) => ({
       tabs,
       closed: payload.session?.closed ?? [],
     });
+    if (payload.rolledBack) {
+      get().toast('warning', `${plural(payload.rolledBack, 'open transaction')} rolled back by the reload.`);
+    }
     const active = tabs.find((tab) => tab.id === payload.session?.activeTabId) ?? tabs[0];
     if (active) get().activateTab(active.id);
     const first = get().activeId ?? payload.lastConnectionId;

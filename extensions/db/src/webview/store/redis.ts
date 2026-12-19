@@ -9,8 +9,9 @@ import { DB_METHODS } from '@lattice/protocol';
 import { bridge, errorDetail } from '@lattice/ui/core';
 import { splitRedisCommand } from '../redisCommand';
 import { applyTextEdit } from '../textEdit';
-import { profileOf } from './connections';
+import { profileOf, sameTarget } from './connections';
 import { findTab, Latest, newId, openTab, patchTab, type Slice } from './core';
+import { hasDraft } from './tabs';
 import type { RedisTab } from './types';
 
 type Keys =
@@ -26,6 +27,7 @@ type Keys =
   | 'setRedisFilter'
   | 'setRedisType'
   | 'setRedisDraft'
+  | 'setRedisField'
   | 'setRedisTtlDraft'
   | 'redisSetTtl'
   | 'redisDelete'
@@ -38,6 +40,7 @@ type Keys =
   | 'clearRedisConsole';
 
 const SCAN_DELAY_MS = 250;
+const NO_DRAFTS = { draft: null, fields: {} };
 
 export const redisSlice: Slice<Keys> = (set, get) => {
   const scans = new Latest();
@@ -60,7 +63,7 @@ export const redisSlice: Slice<Keys> = (set, get) => {
     value: null,
     valueLoading: false,
     ttlDraft: '',
-    draft: null,
+    ...NO_DRAFTS,
     dbSearch: null,
   });
 
@@ -81,7 +84,9 @@ export const redisSlice: Slice<Keys> = (set, get) => {
     if (!tab || tab.selectedKey === null) return;
     const key = tab.selectedKey;
     // The user may click another key while this one is still loading.
-    const isLatest = reads.start(id);
+    const isNewest = reads.start(id);
+    const isSameTarget = sameTarget(get, tab.connectionId);
+    const isLatest = () => isNewest() && isSameTarget();
     patchTab(set, id, 'redis', { valueLoading: true });
     try {
       if (!(await get().connect(tab.connectionId))) throw new Error('Not connected.');
@@ -105,18 +110,18 @@ export const redisSlice: Slice<Keys> = (set, get) => {
 
   const mayLeaveKey = async (id: string): Promise<boolean> => {
     const tab = findTab(get, id, 'redis');
-    if (!tab?.draft) return true;
+    if (!tab || !hasDraft(tab)) return true;
     const discard = await get().confirm(
       `Discard the changes to “${tab.selectedKey}”?`,
       'They are not saved.',
       'Discard',
     );
-    if (discard) patchTab(set, id, 'redis', { draft: null });
+    if (discard) patchTab(set, id, 'redis', NO_DRAFTS);
     return discard;
   };
 
   const showKey = async (id: string, key: string): Promise<void> => {
-    patchTab(set, id, 'redis', { selectedKey: key, value: null, ttlDraft: '', draft: null });
+    patchTab(set, id, 'redis', { selectedKey: key, value: null, ttlDraft: '', ...NO_DRAFTS });
     await readKey(id);
   };
 
@@ -178,12 +183,18 @@ export const redisSlice: Slice<Keys> = (set, get) => {
     },
 
     openRedisConsole(connectionId, db) {
+      const wanted = db ?? profileOf(get, connectionId)?.redisDatabase ?? 0;
+      // A console may have moved to another database with `select`.
+      const open = get().tabs.find(
+        (tab) => tab.kind === 'redis-console' && tab.connectionId === connectionId && tab.db === wanted,
+      );
+      if (open) return get().activateTab(open.id);
       openTab(set, get, {
         kind: 'redis-console',
-        id: `redis-console:${connectionId}`,
+        id: `redis-console:${newId()}`,
         title: 'Redis console',
         connectionId,
-        db: db ?? profileOf(get, connectionId)?.redisDatabase ?? 0,
+        db: wanted,
         entries: [],
         command: '',
         running: false,
@@ -193,7 +204,9 @@ export const redisSlice: Slice<Keys> = (set, get) => {
     async redisLoad(id, reset = false) {
       const tab = findTab(get, id, 'redis');
       if (!tab || (!reset && (tab.done || tab.loading))) return;
-      const isLatest = scans.start(id);
+      const isNewest = scans.start(id);
+      const isSameTarget = sameTarget(get, tab.connectionId);
+      const isLatest = () => isNewest() && isSameTarget();
       patchTab(set, id, 'redis', { loading: true });
       try {
         if (!(await get().connect(tab.connectionId))) throw new Error('Not connected.');
@@ -305,6 +318,13 @@ export const redisSlice: Slice<Keys> = (set, get) => {
       });
     },
 
+    setRedisField(id, name, next) {
+      patchTab(set, id, 'redis', (tab) => {
+        const { [name]: _old, ...others } = tab.fields;
+        return { fields: next ? { ...others, [name]: next } : others };
+      });
+    },
+
     setRedisTtlDraft(id, ttlDraft) {
       patchTab(set, id, 'redis', { ttlDraft });
     },
@@ -323,7 +343,7 @@ export const redisSlice: Slice<Keys> = (set, get) => {
       if (!result || typeof result === 'string' || !result.ok) return;
       patchTab(set, id, 'redis', (tab) => ({
         keys: tab.keys.filter((item) => item.key !== key),
-        ...(tab.selectedKey === key && { selectedKey: null, value: null, draft: null }),
+        ...(tab.selectedKey === key && { selectedKey: null, value: null, ...NO_DRAFTS }),
       }));
       get().toast('success', 'Key deleted.');
     },

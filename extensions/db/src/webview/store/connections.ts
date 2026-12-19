@@ -7,10 +7,11 @@ import type {
   RedisDatabaseInfo,
   TestConnectionResult,
 } from '@lattice/protocol';
-import { DB_KINDS, DB_METHODS } from '@lattice/protocol';
+import { connectionTarget, DB_KINDS, DB_METHODS } from '@lattice/protocol';
 import { bridge, errorDetail } from '@lattice/ui/core';
 import { Latest, newId, plural, type DbGet, type Slice } from './core';
-import { unsavedWork } from './tabs';
+import { toSavedTab } from './session';
+import { emptied, MAX_CLOSED, unsavedWork } from './tabs';
 
 type Keys =
   | 'connections'
@@ -44,6 +45,7 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
   /** Two callers that need the same connection share one attempt. */
   const opening = new Map<string, Promise<boolean>>();
   const selections = new Latest();
+  const attempts = new Latest();
 
   const open = async (id: string, reconnect: boolean): Promise<boolean> => {
     const profile = profileOf(get, id);
@@ -51,9 +53,11 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
       get().toast('error', 'This connection no longer exists.');
       return false;
     }
+    const isLatest = attempts.start(id);
     set({ loadingId: id });
     try {
       const result = await bridge.request<ConnectResult>(DB_METHODS.connect, { id, reconnect });
+      if (!isLatest()) return false;
       const { state: live, catalog, redisDatabases } = result;
       set((state) => ({
         states: { ...state.states, [id]: live },
@@ -64,22 +68,27 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
       }));
       return true;
     } catch (error) {
+      if (!isLatest()) return false;
       if (reconnect) forget(id);
       get().toast('error', `Could not connect to ${profile.name}.`, errorDetail(error));
       return false;
     } finally {
-      set((state) => (state.loadingId === id ? { loadingId: null } : {}));
+      if (isLatest()) set((state) => (state.loadingId === id ? { loadingId: null } : {}));
     }
   };
 
   /** Drops what was known about a connection that has ended, with its transactions. */
-  const forget = (id: string): void =>
+  const forget = (id: string): void => {
+    attempts.start(id);
+    opening.delete(id);
     set((state) => ({
+      loadingId: state.loadingId === id ? null : state.loadingId,
       states: without(state.states, id),
       tabs: state.tabs.map((tab) =>
         tab.kind === 'console' && tab.connectionId === id ? { ...tab, transactionOpen: false } : tab,
       ),
     }));
+  };
 
   /** Asks before open transactions are lost. */
   const mayEnd = async (id: string, title: string, label: string): Promise<boolean> => {
@@ -88,6 +97,21 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
     ).length;
     if (open === 0) return true;
     return get().confirm(title, `${plural(open, 'open transaction')} will be rolled back.`, label);
+  };
+
+  /** Asks before unsaved work is dropped because a connection will lead to another database. */
+  const mayMove = async (profile: ConnectionProfile): Promise<boolean> => {
+    const before = profileOf(get, profile.id);
+    if (!before || connectionTarget(before) === connectionTarget(profile)) return true;
+    const unsaved = get().tabs.filter(
+      (tab) => tab.connectionId === profile.id && emptied(tab) !== tab && unsavedWork(tab) !== null,
+    ).length;
+    if (unsaved === 0) return true;
+    return get().confirm(
+      `Change the database of “${before.name}”?`,
+      `Unsaved work in ${plural(unsaved, 'tab')} is lost.`,
+      'Change',
+    );
   };
 
   return {
@@ -103,10 +127,24 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
 
     setConnections(connections) {
       const known = new Set(connections.map((item) => item.profile.id));
+      const moved = new Set(
+        connections
+          .map(({ profile }) => profile)
+          .filter((profile) => {
+            const before = profileOf(get, profile.id);
+            return before && connectionTarget(before) !== connectionTarget(profile);
+          })
+          .map(({ id }) => id),
+      );
+      for (const id of moved) forget(id);
       const gone = Object.keys(get().states).filter((id) => !known.has(id));
       for (const id of gone) forget(id);
       set((state) => ({
         connections,
+        // Rows of the old database must not be saved to the new one.
+        tabs: moved.size
+          ? state.tabs.map((tab) => (moved.has(tab.connectionId) ? emptied(tab) : tab))
+          : state.tabs,
         activeId: state.activeId && known.has(state.activeId) ? state.activeId : null,
       }));
     },
@@ -122,7 +160,8 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
     async selectConnection(id) {
       // A slow server must not pull the user back after they picked another one.
       const isLatest = selections.start('selected');
-      if (!(await get().connect(id)) || !isLatest()) return;
+      const before = inHand(get);
+      if (!(await get().connect(id)) || !isLatest() || inHand(get) !== before) return;
       const tabs = get().tabs.filter((tab) => tab.connectionId === id);
       const current = tabs.find((tab) => tab.id === get().activeTabId) ?? tabs[0];
       set({ activeId: id });
@@ -133,9 +172,13 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
 
     connect(id) {
       if (get().states[id]?.connected) return Promise.resolve(true);
-      const running = opening.get(id) ?? open(id, false).finally(() => opening.delete(id));
-      opening.set(id, running);
-      return running;
+      const running = opening.get(id);
+      if (running) return running;
+      const attempt = open(id, false).finally(() => {
+        if (opening.get(id) === attempt) opening.delete(id);
+      });
+      opening.set(id, attempt);
+      return attempt;
     },
 
     async reconnect(id) {
@@ -178,8 +221,12 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
         forget(id);
         set((state) => {
           const kept = state.tabs.filter((tab) => tab.connectionId !== id);
+          const written = state.tabs.flatMap((tab) =>
+            tab.connectionId === id && tab.kind === 'console' && tab.sql.trim() ? [toSavedTab(tab)!] : [],
+          );
           return {
             tabs: kept,
+            closed: [...written, ...state.closed].slice(0, MAX_CLOSED),
             activeTabId: kept.some((tab) => tab.id === state.activeTabId)
               ? state.activeTabId
               : (kept[0]?.id ?? null),
@@ -316,6 +363,7 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
       if (!dialog || get().saving) return;
       const { id, name } = dialog.profile;
       if (dialog.editing && !(await mayEnd(id, `Save “${name}”?`, 'Save'))) return;
+      if (dialog.editing && !(await mayMove(dialog.profile))) return;
       set({ saving: true });
       try {
         const result = await bridge.request<SaveResult>(DB_METHODS.saveConnection, {
@@ -345,6 +393,23 @@ interface SaveResult {
 
 export function profileOf(get: DbGet, id: string): ConnectionProfile | undefined {
   return get().connections.find((item) => item.profile.id === id)?.profile;
+}
+
+/** Tells whether a connection still leads to the database it leads to now. */
+export function sameTarget(get: DbGet, id: string): () => boolean {
+  const target = () => {
+    const profile = profileOf(get, id);
+    return profile && connectionTarget(profile);
+  };
+  const before = target();
+  return () => target() === before;
+}
+
+/** The tab in front with what the user typed there; it changes as soon as they work on. */
+function inHand(get: DbGet): string {
+  const { tabs, activeTabId } = get();
+  const tab = tabs.find((item) => item.id === activeTabId);
+  return JSON.stringify([activeTabId, tab && toSavedTab(tab)]);
 }
 
 function without<T>(record: Record<string, T>, key: string): Record<string, T> {

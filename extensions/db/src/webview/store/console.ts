@@ -1,4 +1,4 @@
-import type { QueryResponse, QueryResult, SqlDialect } from '@lattice/protocol';
+import type { QueryResponse, QueryResult, SqlDialect, TransactionResult } from '@lattice/protocol';
 import { DB_METHODS, returnsRows, splitSqlStatements, stripLeadingComments } from '@lattice/protocol';
 import { bridge, errorDetail } from '@lattice/ui/core';
 import { dialectOf, findTab, newId, openTab, patchTab, type Slice } from './core';
@@ -19,6 +19,17 @@ export const consoleSlice: Slice<Keys> = (set, get) => {
   const session = (id: string) => {
     const tab = findTab(get, id, 'console');
     return tab && { connectionId: tab.connectionId, sessionId: tab.sessionId };
+  };
+
+  const endTransaction = async (id: string, method: string): Promise<TransactionResult> => {
+    let result: TransactionResult;
+    try {
+      result = await bridge.request<TransactionResult>(method, session(id));
+    } catch (error) {
+      result = { transactionOpen: true, error: errorDetail(error) ?? '' };
+    }
+    patchTab(set, id, 'console', { transactionOpen: result.transactionOpen });
+    return result;
   };
 
   return {
@@ -96,29 +107,16 @@ export const consoleSlice: Slice<Keys> = (set, get) => {
     },
 
     async commitConsole(id) {
-      try {
-        await bridge.request(DB_METHODS.commit, session(id));
-        patchTab(set, id, 'console', { transactionOpen: false });
-        get().toast('success', 'Transaction committed.');
-      } catch (error) {
-        // A running query keeps the transaction; every other failure has ended it.
-        if (!/still running/.test(String(error))) patchTab(set, id, 'console', { transactionOpen: false });
-        get().toast('error', 'Nothing was committed.', errorDetail(error));
-      }
+      const result = await endTransaction(id, DB_METHODS.commit);
+      if (result.error !== undefined) get().toast('error', 'Nothing was committed.', result.error);
+      else get().toast('success', 'Transaction committed.');
     },
 
     async rollbackConsole(id) {
-      try {
-        await bridge.request(DB_METHODS.rollback, session(id));
-        get().toast('success', 'Transaction rolled back.');
-      } catch (error) {
-        if (/still running/.test(String(error))) {
-          get().toast('error', 'Could not roll back.', errorDetail(error));
-          return;
-        }
-        get().toast('info', 'The transaction had ended already.', errorDetail(error));
-      }
-      patchTab(set, id, 'console', { transactionOpen: false });
+      const { transactionOpen, error } = await endTransaction(id, DB_METHODS.rollback);
+      if (error === undefined) get().toast('success', 'Transaction rolled back.');
+      else if (transactionOpen) get().toast('error', 'Could not roll back.', error);
+      else get().toast('info', 'The transaction had ended already.', error);
     },
 
     setResultIndex(id, index) {

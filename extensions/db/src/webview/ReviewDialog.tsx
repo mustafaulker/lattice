@@ -70,30 +70,35 @@ function Review({ tab }: { tab: TableTab }) {
 function Changes({ tab }: { tab: TableTab }) {
   const { data, deletes } = tab;
   if (!data) return null;
-  const rowOf = (rowId: string) => data.rows[data.rowIds.indexOf(rowId)] ?? [];
   const names = data.columns.map((column) => column.name);
+  const rowOf = (rowId: string) => {
+    const row = deletes[rowId];
+    return row ? names.map((name) => row[name] ?? null) : (data.rows[data.rowIds.indexOf(rowId)] ?? []);
+  };
   // A table without a key is named by its first column.
   const key = data.pkColumns.length > 0 ? data.pkColumns : names.slice(0, 1);
   const keyOf = (rowId: string) => {
     const row = rowOf(rowId);
     return key.map((column) => `${column} ${row[names.indexOf(column)] ?? 'NULL'}`).join(', ');
   };
-  const updates = Object.entries(tab.edits).filter(([rowId]) => !deletes.includes(rowId));
+  const updates = Object.entries(tab.edits).filter(([rowId]) => !deletes[rowId]);
 
   return (
     <>
-      {deletes.slice(0, MAX_ROWS).map((rowId) => (
-        <div key={rowId} className="db-change deleted">
-          <header>
-            <span className="kind">Delete</span> {keyOf(rowId)}
-          </header>
-          <div className="gone">
-            {rowOf(rowId)
-              .map((value) => value ?? 'NULL')
-              .join(' · ')}
+      {Object.keys(deletes)
+        .slice(0, MAX_ROWS)
+        .map((rowId) => (
+          <div key={rowId} className="db-change deleted">
+            <header>
+              <span className="kind">Delete</span> {keyOf(rowId)}
+            </header>
+            <div className="gone">
+              {rowOf(rowId)
+                .map((value) => value ?? 'NULL')
+                .join(' · ')}
+            </div>
           </div>
-        </div>
-      ))}
+        ))}
       {updates.slice(0, MAX_ROWS).map(([rowId, cells]) => (
         <div key={rowId} className="db-change changed">
           <header>

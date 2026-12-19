@@ -41,6 +41,12 @@ export interface ConnectionProfile {
   updatedAt: number;
 }
 
+/** Names the database behind a profile, to tell it from another one. */
+export function connectionTarget(profile: ConnectionProfile): string {
+  const { kind, host, port, file, database, redisDatabase } = profile;
+  return JSON.stringify([kind, host, port, file, database, redisDatabase]);
+}
+
 export interface ConnectionSummary {
   profile: ConnectionProfile;
   hasPassword: boolean;
@@ -137,6 +143,8 @@ export interface DbInitPayload {
   saved: SavedQuery[];
   lastConnectionId?: string;
   session?: DbSession;
+  /** Transactions that ended because the window was loaded again. */
+  rolledBack?: number;
   version?: string;
   /** Name of the open folder, when the window has one; unset in a bare window. */
   workspace?: string;
@@ -170,6 +178,12 @@ export interface CellEdit {
 export type TableFilter = { column: string; op: 'eq'; value: string };
 
 /** A tab as it is stored, so that unsaved work survives a closed or reloaded window. */
+/** Text that is being edited, and what it was when the edit began. */
+export interface TextDraft {
+  text: string;
+  original: string;
+}
+
 export type SavedTab = { id: string; title: string; connectionId: string } & (
   | { kind: 'console'; sql: string; mode: 'auto' | 'manual' }
   | {
@@ -181,7 +195,7 @@ export type SavedTab = { id: string; title: string; connectionId: string } & (
       orderBy?: { column: string; direction: 'asc' | 'desc' }[];
       edits: Record<string, Record<string, CellEdit>>;
       inserts: { id: string; values: Record<string, string | null> }[];
-      deletes: string[];
+      deletes: Record<string, Record<string, string | null>>;
     }
   | {
       kind: 'redis';
@@ -189,7 +203,8 @@ export type SavedTab = { id: string; title: string; connectionId: string } & (
       filter: string;
       typeFilter: string;
       selectedKey: string | null;
-      draft: { text: string; original: string } | null;
+      draft: TextDraft | null;
+      fields: Record<string, TextDraft>;
     }
   | { kind: 'redis-console'; db: number; command: string }
 );
@@ -204,6 +219,12 @@ export interface DbSession {
 export interface CommitTransactionParams {
   connectionId: string;
   sessionId: string;
+}
+
+/** How a commit or rollback ended. A failed commit may leave the transaction open. */
+export interface TransactionResult {
+  transactionOpen: boolean;
+  error?: string;
 }
 
 export interface ExportParams {
@@ -426,7 +447,7 @@ export interface PendingEdit {
   rowId?: string;
   values?: Record<string, string | null>;
   changes?: Record<string, string | null>;
-  /** The loaded values of the changed columns; the save is refused when a row holds others by now. */
+  /** What the user saw: the changed columns, or the whole row to delete. The save is refused when it differs. */
   original?: Record<string, string | null>;
 }
 

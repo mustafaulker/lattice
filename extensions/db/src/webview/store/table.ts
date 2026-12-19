@@ -2,7 +2,18 @@ import type { EditResult, TableDataResult } from '@lattice/protocol';
 import { DB_METHODS } from '@lattice/protocol';
 import { bridge, errorDetail } from '@lattice/ui/core';
 import { findTab, Latest, newId, openTab, patchTab, plural, type Slice } from './core';
-import { draftIdOf, editRequest, loadedCell, loadedRowKey, pendingChanges, rowIdOf, withCell } from './rows';
+import { sameTarget } from './connections';
+import {
+  draftIdOf,
+  editRequest,
+  loadedCell,
+  loadedRow,
+  loadedRowKey,
+  NO_CHANGES,
+  pendingChanges,
+  rowIdOf,
+  withCell,
+} from './rows';
 import type { TableTab } from './types';
 
 type Keys =
@@ -21,8 +32,6 @@ type Keys =
   | 'closeReview'
   | 'lookupValues';
 
-const NO_CHANGES = { edits: {}, inserts: [], deletes: [] };
-
 /** Rows that are being saved or replaced cannot take changes. */
 export function isLocked(tab: Pick<TableTab, 'loading' | 'saving'>): boolean {
   return tab.loading || !!tab.saving;
@@ -38,7 +47,9 @@ export const tableSlice: Slice<Keys> = (set, get) => {
   const load = async (id: string, dropChanges = false): Promise<boolean> => {
     const tab = findTab(get, id, 'table');
     if (!tab) return false;
-    const isLatest = loads.start(id);
+    const isNewest = loads.start(id);
+    const isSameTarget = sameTarget(get, tab.connectionId);
+    const isLatest = () => isNewest() && isSameTarget();
     patchTab(set, id, 'table', { loading: true, error: undefined });
     try {
       if (!(await get().connect(tab.connectionId))) {
@@ -164,7 +175,8 @@ export const tableSlice: Slice<Keys> = (set, get) => {
         const draftId = draftIdOf(key);
         if (draftId) return { inserts: tab.inserts.filter((row) => row.id !== draftId), selectedRow: null };
         const rowId = rowIdOf(key);
-        return rowId === null ? {} : { deletes: [...new Set([...tab.deletes, rowId])] };
+        const row = rowId === null ? undefined : loadedRow(tab, rowId);
+        return rowId === null || !row ? {} : { deletes: { ...tab.deletes, [rowId]: row } };
       });
     },
 
@@ -174,14 +186,28 @@ export const tableSlice: Slice<Keys> = (set, get) => {
       patchTab(set, id, 'table', (tab) => {
         if (isLocked(tab)) return {};
         // A deleted row comes back with its edits first.
-        if (tab.deletes.includes(rowId)) return { deletes: tab.deletes.filter((item) => item !== rowId) };
+        const { [rowId]: deleted, ...deletes } = tab.deletes;
+        if (deleted) return { deletes };
         const { [rowId]: _dropped, ...edits } = tab.edits;
         return { edits };
       });
     },
 
     revertEdits(id) {
-      patchTab(set, id, 'table', (tab) => (isLocked(tab) ? {} : NO_CHANGES));
+      const tab = findTab(get, id, 'table');
+      if (!tab || isLocked(tab)) return;
+      const { edits, inserts, deletes, data } = tab;
+      patchTab(set, id, 'table', NO_CHANGES);
+      get().toast('info', `Reverted ${plural(pendingChanges(tab), 'row change')}.`, undefined, {
+        label: 'Undo',
+        run: () => {
+          const now = findTab(get, id, 'table');
+          // Newer changes, or rows that were loaded since, must not be mixed with the old ones.
+          if (now && now.data === data && !isLocked(now) && pendingChanges(now) === 0) {
+            patchTab(set, id, 'table', { edits, inserts, deletes });
+          } else get().toast('warning', 'The table has changed since, so nothing was undone.');
+        },
+      });
     },
 
     closeReview() {

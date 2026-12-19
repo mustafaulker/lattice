@@ -17,6 +17,7 @@ import type {
   EditResult,
   ExecuteParams,
   FetchMoreParams,
+  PendingEdit,
   QueryColumn,
   QueryResponse,
   QueryResult,
@@ -78,6 +79,27 @@ const OID_NAMES = Object.entries({
   3910: 'tstzrange',
   3912: 'daterange',
 }).map(([oid, name]): [number, string] => [Number(oid), name]);
+
+/** Common words in front of a parenthesis that never write; they save a question to the server. */
+const READERS = new Set(
+  'as and or not in on any all some exists values filter over using from select where join by having when then else between like ilike count sum avg min max coalesce nullif greatest least lower upper length trim substring replace concat round floor ceil abs cast extract date_trunc date_part to_char to_date to_timestamp now array_agg string_agg json_agg jsonb_agg json_build_object jsonb_build_object unnest generate_series row_number rank dense_rank lag lead numeric varchar char decimal'.split(
+    ' ',
+  ),
+);
+/** Functions of PostgreSQL itself that leave something behind. */
+const SYSTEM_WRITERS = [
+  'nextval',
+  'setval',
+  'set_config',
+  'lo_create',
+  'lo_unlink',
+  'lo_import',
+  'lo_from_bytea',
+  'lo_put',
+  'pg_notify',
+  'pg_terminate_backend',
+  'pg_cancel_backend',
+];
 
 /** A console. Its connection is its own, so `set`, temporary tables and transactions stay inside it. */
 interface Session {
@@ -363,6 +385,7 @@ export class PgService implements SqlService {
     let client: Client | undefined;
     let kept = false;
     let failed = false;
+    let held = session.holds;
     try {
       await this.closeSessionResults(session);
       client = await this.sessionClient(session);
@@ -371,16 +394,18 @@ export class PgService implements SqlService {
         // A transaction cannot be switched to read-write once it has run a query.
         await client.query('BEGIN READ ONLY');
         await client.query('select 1');
-      } else if (params.mode === 'manual' && !this.inTransaction(client)) {
-        await client.query('BEGIN');
       }
       const maxRows = params.maxRows ?? 500;
       for (const text of statements) {
+        // A script may end its transaction itself; what follows still waits for a commit.
+        if (params.mode === 'manual' && !readOnly && !this.inTransaction(client)) await client.query('BEGIN');
         if (session.closed || session.cancelled) throw new Error(MESSAGES.cancelled);
         const last = results.length === statements.length - 1;
-        const result = returnsRows(text)
-          ? await this.readPage(session, client, text, maxRows, last)
-          : await this.runStatement(session, client, text, maxRows, last);
+        held = this.inTransaction(client) ? 'transaction' : session.holds;
+        const result =
+          returnsRows(text) && !(await this.callsWriter(client, text))
+            ? await this.readPage(session, client, text, maxRows, last)
+            : await this.runStatement(session, client, text, maxRows, last);
         results.push({ ...result, notices: notices.splice(0) });
         kept = !!result.resultId;
         if (SESSION_STATE.test(stripLeadingComments(text))) session.holds ??= 'settings';
@@ -395,8 +420,13 @@ export class PgService implements SqlService {
       failed = true;
       // The error arrives before the connection reports its end.
       if (client && isConnectionLost(error)) this.deadClients.add(client);
-      if (statements.length === 1) throw error;
-      throw new ScriptError(error, results, statements.length);
+      let cause = error;
+      if (client && this.deadClients.has(client) && held) {
+        const lost = held === 'transaction' ? MESSAGES.endedTransaction : MESSAGES.endedSettings;
+        cause = new Error(`${error instanceof Error ? error.message : String(error)}. ${lost}`);
+      }
+      if (statements.length === 1) throw cause;
+      throw new ScriptError(cause, results, statements.length);
     } finally {
       if (client) {
         client.removeListener('notice', onNotice);
@@ -572,8 +602,11 @@ export class PgService implements SqlService {
     }
   }
 
-  async closeSessions(): Promise<void> {
-    await Promise.all([...this.sessions.keys()].map((id) => this.closeSession(id)));
+  async closeSessions(): Promise<number> {
+    const ids = [...this.sessions.keys()];
+    const open = ids.filter((id) => this.transactionOpen(id)).length;
+    await Promise.all(ids.map((id) => this.closeSession(id)));
+    return open;
   }
 
   async values(params: ValueLookupParams): Promise<string[]> {
@@ -1082,6 +1115,25 @@ export class PgService implements SqlService {
     }
   }
 
+  /**
+   * Whether a query calls a function that may write. Reading such a query page by page would do its
+   * work for the first rows only.
+   */
+  private async callsWriter(client: Client, text: string): Promise<boolean> {
+    if (this.profile.readOnly) return false;
+    const names = [...text.matchAll(/(?:"((?:[^"]|"")+)"|([a-z_][\w$]*))\s*\(/gi)].map(([, quoted, plain]) =>
+      quoted ? quoted.replaceAll('""', '"') : plain!.toLowerCase(),
+    );
+    const unknown = [...new Set(names)].filter((name) => !READERS.has(name));
+    if (unknown.length === 0) return false;
+    const { rowCount } = await client.query(
+      `select 1 from pg_proc where proname = any($1) and provolatile = 'v'
+         and (pronamespace <> 'pg_catalog'::regnamespace or proname = any($2)) limit 1`,
+      [unknown, SYSTEM_WRITERS],
+    );
+    return !!rowCount;
+  }
+
   private async runStatement(
     session: Session,
     client: Client,
@@ -1239,10 +1291,7 @@ export class PgService implements SqlService {
         });
         const key = keyPredicate(edit.rowId, pkColumns, paramsList.length + 1);
         paramsList.push(...key.params);
-        const unchanged = Object.entries(edit.original ?? {}).map(([column, value]) => {
-          if (!columnNames.has(column)) throw new Error(`Unknown column: ${column}`);
-          return unchangedPredicate(column, value, paramsList);
-        });
+        const unchanged = originalPredicates(edit, columnNames, paramsList);
         statements.push({
           sql: `update ${meta.qualified} set ${set.join(', ')} where ${[key.where, ...unchanged].join(' and ')}`,
           params: paramsList,
@@ -1261,9 +1310,11 @@ export class PgService implements SqlService {
         });
       } else if (edit.kind === 'delete') {
         const key = keyPredicate(edit.rowId, pkColumns);
+        const paramsList: (string | null)[] = [...key.params];
+        const unchanged = originalPredicates(edit, columnNames, paramsList);
         statements.push({
-          sql: `delete from ${meta.qualified} where ${key.where}`,
-          params: key.params,
+          sql: `delete from ${meta.qualified} where ${[key.where, ...unchanged].join(' and ')}`,
+          params: paramsList,
         });
       }
     }
@@ -1376,17 +1427,29 @@ function keyPredicate(
   };
 }
 
+function originalPredicates(
+  { original = {} }: PendingEdit,
+  columns: Set<string>,
+  params: (string | null)[],
+): string[] {
+  return Object.entries(original).map(([column, value]) => {
+    if (!columns.has(column)) throw new Error(`Unknown column: ${column}`);
+    return unchangedPredicate(column, value, params);
+  });
+}
+
 /**
  * True while a column still shows the text the user saw. `format` prints a value exactly as it is
  * sent to a client, which a cast to text does not for `char(n)` and `inet`.
  */
 function unchangedPredicate(column: string, value: string | null, params: (string | null)[]): string {
   const name = quoteIdent(column);
-  if (value === null) return `${name} is null`;
+  // `is null` is also true for a composite value whose parts are null.
+  if (value === null) return `${name} is not distinct from null`;
   params.push(value);
   const shown = `format('%s', ${name})`;
   const seen = `${shown} = $${params.length}`;
   // Booleans arrive as `t` and `f`, and are shown as words.
-  if (value !== 'true' && value !== 'false') return `${name} is not null and ${seen}`;
+  if (value !== 'true' && value !== 'false') return `${name} is distinct from null and ${seen}`;
   return `(${seen} or ${shown} = '${value[0]}')`;
 }

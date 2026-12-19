@@ -141,9 +141,12 @@ export function ConnectionDialog() {
 
   /** Runs an action only with a complete form, and names the connection if the user did not. */
   const submit = (action: () => Promise<void>) => {
+    // Enter in the address field comes before the address has been read.
+    if (address.trim() && !readAddress(address)) return setAddressError(true);
     setShowErrors(true);
-    if (Object.keys(validate(profile)).length > 0) return;
-    if (!profile.name.trim()) update({ name: suggestName(profile) });
+    const current = store().dialog?.profile ?? profile;
+    if (Object.keys(validate(current)).length > 0) return;
+    if (!current.name.trim()) store().setDialog({ profile: { ...current, name: suggestName(current) } });
     void action();
   };
 

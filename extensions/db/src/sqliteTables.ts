@@ -414,7 +414,7 @@ function applyEdit(db: Database, table: Table, edit: PendingEdit): boolean {
   for (const [name, text] of Object.entries(edit.original ?? {})) {
     const cell = current(columnOf(table, name));
     if (showCell(cell) !== text) throw new Error(MESSAGES.rowChanged);
-    if (cell instanceof RawText) {
+    if (edit.kind === 'update' && cell instanceof RawText) {
       throw new Error(`The text in "${name}" is not valid, so it cannot be edited here. Nothing was saved.`);
     }
   }

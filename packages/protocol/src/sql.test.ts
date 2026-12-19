@@ -19,6 +19,11 @@ SELECT 2 /* block ; comment */;`;
     ]);
   });
 
+  it('keeps the actions of a rule together', () => {
+    const rule = 'create rule r as on insert to a do also (delete from b; delete from c)';
+    expect(splitSqlStatements(`${rule}; select 1`).map((item) => item.text)).toEqual([rule, 'select 1']);
+  });
+
   it('handles escaped quotes in standard and E strings', () => {
     const result = splitSqlStatements(`SELECT 'it''s; ok'; SELECT E'a\\';b'; SELECT 3;`);
     expect(result).toHaveLength(3);
@@ -104,13 +109,20 @@ describe('returnsRows', () => {
 });
 
 describe('redactPasswords', () => {
-  it('hides passwords of role and server statements only', () => {
+  it('hides passwords of roles and servers only', () => {
     expect(redactPasswords("select 1; alter role app with password 'it''s';")).toBe(
       'select 1; alter role app with password <hidden>;',
     );
     expect(redactPasswords("create subscription s connection 'host=a password=pw dbname=b'")).toBe(
       "create subscription s connection 'host=a password=<hidden> dbname=b'",
     );
+    for (const secret of ['$$pw$$', '$a$p$w$a$', "U&'pw'", "E'p\\'w'"]) {
+      expect(redactPasswords(`do $do$ begin create role a password ${secret}; end $do$`)).toBe(
+        'do $do$ begin create role a password <hidden>; end $do$',
+      );
+    }
+    expect(redactPasswords("select dblink_connect('password=''p w'' host=a')")).not.toContain('p w');
+    expect(redactPasswords("select f('postgres://a:pw@b/c')")).toBe("select f('postgres://a:<hidden>@b/c')");
     const plain = "update users set password = 'x' where id = 1";
     expect(redactPasswords(plain)).toBe(plain);
   });

@@ -329,9 +329,8 @@ export class SqliteService implements SqlService {
   /** Says what a process took along that ended during a run. */
   private endMessage(session: Session): string {
     const reason = session.cancelled ? MESSAGES.cancelled : 'SQLite stopped unexpectedly.';
-    if (session.process?.inTransaction) return `${reason} The open transaction was rolled back.`;
-    if (!session.settings) return reason;
-    return `${reason} The settings, temporary tables and attached databases of this console are gone.`;
+    if (session.process?.inTransaction) return `${reason} ${MESSAGES.endedTransaction}`;
+    return session.settings ? `${reason} ${MESSAGES.endedSettings}` : reason;
   }
 
   /** The process of a console, started on its first run and after a cancel. */
@@ -468,8 +467,11 @@ export class SqliteService implements SqlService {
     this.forgetProcess(session);
   }
 
-  async closeSessions(): Promise<void> {
-    await Promise.all([...this.sessions.keys()].map((id) => this.closeSession(id)));
+  async closeSessions(): Promise<number> {
+    const ids = [...this.sessions.keys()];
+    const open = ids.filter((id) => this.transactionOpen(id)).length;
+    await Promise.all(ids.map((id) => this.closeSession(id)));
+    return open;
   }
 
   async dispose(): Promise<void> {

@@ -26,7 +26,8 @@ interface Pending {
 }
 
 export class Bridge {
-  private nextId = 1;
+  // Answers meant for this window before it was loaded again must not match a new request.
+  private nextId = Math.floor(Math.random() * 2 ** 40);
   private pending = new Map<number, Pending>();
   private listeners = new Set<(event: RpcEvent) => void>();
   private readySent = false;

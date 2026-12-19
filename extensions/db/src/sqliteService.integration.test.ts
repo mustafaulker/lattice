@@ -130,6 +130,9 @@ describe.skipIf(!isBuiltin('node:sqlite'))('SqliteService', () => {
     const rename = (name: string, original: string): PendingEdit[] => [
       { kind: 'update', rowId: keyed.rowIds[0]!, changes: { name }, original: { name: original } },
     ];
+    await expect(
+      submit('keyed', [{ kind: 'delete', rowId: keyed.rowIds[0]!, original: { id: '1', name: 'old' } }]),
+    ).rejects.toThrow('A row was changed or deleted');
     await expect(submit('keyed', rename('text', 'one'))).rejects.toThrow('UNIQUE');
     await expect(submit('keyed', rename('new', 'old'))).rejects.toThrow('A row was changed or deleted');
     expect(before()).toEqual(expected);
@@ -156,7 +159,19 @@ describe.skipIf(!isBuiltin('node:sqlite'))('SqliteService', () => {
     await run('begin; delete from t');
     await service.closeSession('console');
     expect(query('select a from t')).toHaveLength(2);
-  });
+
+    // Another program that reads the file makes the commit fail, not the transaction.
+    await run('delete from t', 'manual');
+    other.exec('begin; select * from t');
+    const reading = other.prepare('select * from t').iterate();
+    reading.next();
+    await expect(service.commit('console')).rejects.toThrow();
+    expect(service.transactionOpen('console')).toBe(true);
+    reading.return?.();
+    other.exec('commit');
+    await service.commit('console');
+    expect(query('select a from t')).toEqual([]);
+  }, 20_000);
 
   it('stops a running statement, rolls its transaction back and says so', async () => {
     other.exec('create table t (a)');

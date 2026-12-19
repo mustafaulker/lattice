@@ -13,6 +13,7 @@ import type {
   SavedQuery,
   SavedTab,
   TableFilter,
+  TextDraft,
 } from '@lattice/protocol';
 import type { ToastItem } from '@lattice/ui/core';
 import type { ChartConfig } from '../chartData';
@@ -160,6 +161,8 @@ export interface DbUiState {
   setRedisFilter(id: string, filter: string): void;
   setRedisType(id: string, type: string): void;
   setRedisDraft(id: string, text: string | null): void;
+  /** Keeps what is typed into one field of a key; null when it is saved or dropped. */
+  setRedisField(id: string, name: string, draft: TextDraft | null): void;
   setRedisTtlDraft(id: string, ttl: string): void;
   redisSetTtl(id: string, ttl: number): Promise<void>;
   redisDelete(id: string, key: string): Promise<void>;

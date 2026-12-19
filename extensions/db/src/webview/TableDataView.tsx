@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { DB_METHODS, isNumericType, type QueryColumn } from '@lattice/protocol';
+import { DB_METHODS, isNumericType, type ExportParams, type QueryColumn } from '@lattice/protocol';
 import {
   Button,
   uiMetrics,
@@ -159,12 +159,11 @@ export function TableDataView({ tab }: { tab: TableTab }) {
   const rows = useMemo<RowItem[]>(() => {
     if (!data) return [];
     const names = data.columns.map((column) => column.name);
-    const removed = new Set(deletes);
     const loaded = data.rows.map((values, index): RowItem => {
       const rowId = data.rowIds[index];
       const key = loadedRowKey(rowId, index);
       const changes = rowId ? edits[rowId] : undefined;
-      if (rowId && removed.has(rowId)) return { key, values, state: 'deleted' };
+      if (rowId && deletes[rowId]) return { key, values, state: 'deleted' };
       if (!changes) return { key, values, state: 'loaded' };
       const merged = values.map((value, column) => {
         const change = changes[names[column]!];
@@ -425,11 +424,11 @@ export function TableDataView({ tab }: { tab: TableTab }) {
       const result = await bridge.request<{ ok: boolean }>(DB_METHODS.exportData, {
         filename: `${tab.schema}.${tab.table}-${Date.now()}.${format}`,
         format,
-        table: `${tab.schema}.${tab.table}`,
+        table: [tab.schema, tab.table],
         columns: data.columns,
         // Only what is in the database: a change that is not submitted may never get there.
         rows: data.rows,
-      });
+      } satisfies ExportParams);
       if (result.ok) useDb.getState().toast('success', 'Table page exported.');
     } catch (error) {
       useDb.getState().toast('error', 'Could not export the table.', errorDetail(error));

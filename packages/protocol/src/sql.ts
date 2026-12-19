@@ -18,6 +18,7 @@ export function splitSqlStatements(sql: string, dialect: SqlDialect = 'postgres'
   const statements: SqlStatement[] = [];
   let start = 0;
   let index = 0;
+  let parentheses = 0;
   let body = new BodyTracker();
 
   const finish = (end: number, terminatorEnd: number): void => {
@@ -26,6 +27,7 @@ export function splitSqlStatements(sql: string, dialect: SqlDialect = 'postgres'
       statements.push({ text, start: firstNonSpace(sql, start, end), end, terminatorEnd });
     }
     start = index = terminatorEnd;
+    parentheses = 0;
     body = new BodyTracker();
   };
 
@@ -41,11 +43,11 @@ export function splitSqlStatements(sql: string, dialect: SqlDialect = 'postgres'
       body.read(word.toLowerCase());
       continue;
     }
-    if (sql[index] === ';' && !body.isOpen) {
-      finish(index, index + 1);
-      continue;
-    }
-    index++;
+    const ch = sql[index++];
+    // `create rule … do (a; b)` holds statements in parentheses.
+    if (ch === '(') parentheses++;
+    else if (ch === ')') parentheses = Math.max(0, parentheses - 1);
+    else if (ch === ';' && parentheses === 0 && !body.isOpen) finish(index - 1, index);
   }
   finish(sql.length, sql.length);
   return statements;
@@ -109,23 +111,37 @@ export function returnsRows(sql: string, dialect: SqlDialect = 'postgres'): bool
 }
 
 /**
- * Hides the password of a role or server statement, for the stored history. The placeholder is not
- * valid SQL on purpose: running the entry again must fail instead of setting a wrong password.
+ * Hides passwords, for the stored history. The placeholder is not valid SQL on purpose: running the
+ * entry again must fail instead of setting a wrong password.
  */
 export function redactPasswords(sql: string): string {
-  return splitSqlStatements(sql).reduceRight((text, statement) => {
-    if (
-      !/^(?:create|alter)\s+(?:user|role|group|server|foreign|subscription)\b/i.test(
-        stripLeadingComments(statement.text),
-      )
-    )
-      return text;
-    const redacted = text
-      .slice(statement.start, statement.end)
-      .replace(/(\bpassword\s+)E?'(?:[^'\\]|''|\\.)*'/gi, '$1<hidden>')
-      .replace(/(\bpassword\s*=\s*)[^\s']+/gi, '$1<hidden>');
-    return text.slice(0, statement.start) + redacted + text.slice(statement.end);
-  }, sql);
+  // `password '…'` of roles and options, with every way to quote a text.
+  const literal =
+    /(\bpassword(?:\s|\/\*[^]*?\*\/|--.*\n)*)(?:E'(?:[^'\\]|''|\\[^])*'|(?:U&)?'(?:[^']|'')*'|\$(\w*)\$[^]*?\$\2\$)/gi;
+  return redactAddresses(sql.replace(literal, '$1<hidden>'));
+}
+
+/** Hides passwords in the connection strings of `dblink`, subscriptions and the like. */
+function redactAddresses(sql: string): string {
+  let result = '';
+  for (let index = 0; index < sql.length;) {
+    const end = skipQuoted(sql, index, 'postgres');
+    if (end === index) {
+      result += sql[index++];
+      continue;
+    }
+    const text = sql.slice(index, end);
+    const tag = /^\$\w*\$/.exec(text)?.[0];
+    if (tag && text.length >= 2 * tag.length && text.endsWith(tag)) {
+      result += tag + redactAddresses(text.slice(tag.length, -tag.length)) + tag;
+    } else if (text[0] === "'") {
+      result += text
+        .replace(/(\bpassword\s*=\s*)(?:''(?:[^'\\]|\\.)*''|[^\s']+)/gi, '$1<hidden>')
+        .replace(/(:\/\/[^\s:/@']*:)[^\s@']+(?=@)/g, '$1<hidden>');
+    } else result += text;
+    index = end;
+  }
+  return result;
 }
 
 export function quoteIdent(name: string): string {

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import type { SQLNamespace } from '@codemirror/lang-sql';
 import { format as formatSql } from 'sql-formatter';
-import type { QueryResult } from '@lattice/protocol';
+import type { ExportParams, QueryResult } from '@lattice/protocol';
 import { DB_METHODS, statementAtOffset } from '@lattice/protocol';
 import {
   Button,
@@ -344,7 +344,7 @@ async function exportResult(result: QueryResult, format: 'csv' | 'json' | 'sql')
       format,
       columns: result.columns,
       rows: result.rows,
-    });
+    } satisfies ExportParams);
     if (!response.ok) return;
     useDb.getState().toast('success', 'Result exported.');
   } catch (error) {

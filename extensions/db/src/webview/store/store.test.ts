@@ -118,10 +118,10 @@ describe('pending row changes', () => {
     answer('submitEdits', () => ({ updated: 1, inserted: 0, deleted: 1 }));
     await store().submitEdits(id, true);
     expect(last('submitEdits').edits).toEqual([
-      { kind: 'delete', rowId: '["2"]' },
+      { kind: 'delete', rowId: '["2"]', original: { id: '2', name: 'grace' } },
       { kind: 'update', rowId: '["1"]', changes: { name: null }, original: { name: 'ada' } },
     ]);
-    expect(table(id)).toMatchObject({ edits: {}, deletes: [], saving: false });
+    expect(table(id)).toMatchObject({ edits: {}, deletes: {}, saving: false });
   });
 
   it('stay after a cancelled or failed submit', async () => {
@@ -135,7 +135,27 @@ describe('pending row changes', () => {
       throw new Error('constraint');
     });
     await store().submitEdits(id, true);
-    expect(table(id).deletes).toEqual(['["2"]']);
+    expect(Object.keys(table(id).deletes)).toEqual(['["2"]']);
+  });
+
+  it('never reach another database through the same connection', async () => {
+    await start();
+    const id = await openUsers();
+    store().deleteRow(id, 'row:["2"]');
+    const { profile } = connection('pg', 'postgres');
+    store().openDialog(profile);
+    store().setDialog({ profile: { ...profile, database: 'production' } });
+    answer('confirm', () => false);
+    await store().saveDialog(true);
+    expect(calls('saveConnection')).toHaveLength(0);
+
+    answer('confirm', () => true);
+    answer('saveConnection', (params: { profile: typeof profile }) => ({
+      connections: [{ profile: params.profile, hasPassword: false }],
+      connected: false,
+    }));
+    await store().saveDialog(false);
+    expect(table(id)).toMatchObject({ data: null, deletes: {} });
   });
 
   it('survive a closed window', async () => {
@@ -193,6 +213,19 @@ describe('consoles', () => {
     await store().runConsole(id);
     return id;
   };
+
+  it('stay in front when another connection opens late', async () => {
+    await start();
+    store().openConsole('select', 'pg');
+    const id = store().activeTabId!;
+    const slow = deferred<unknown>();
+    answer('connect', () => slow.promise);
+    const selecting = store().selectConnection('other');
+    store().setSql(id, 'select 1');
+    slow.resolve({ state: { id: 'other', connected: true } });
+    await selecting;
+    expect(store()).toMatchObject({ activeTabId: id, activeId: 'pg' });
+  });
 
   it('ask before a transaction is lost', async () => {
     const id = await run();
