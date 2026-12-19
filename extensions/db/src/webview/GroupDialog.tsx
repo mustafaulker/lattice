@@ -80,9 +80,7 @@ export function GroupDialog() {
             </span>
             <div className="db-group-preview-text">
               <div className="db-group-preview-name">{dialog.name.trim() || 'Group name'}</div>
-              <div className="lat-faint">
-                {dialog.description.trim() || 'PostgreSQL and Redis connections'}
-              </div>
+              <div className="lat-faint">{dialog.description.trim() || 'No description'}</div>
             </div>
           </div>
 

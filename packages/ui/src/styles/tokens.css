@@ -82,7 +82,8 @@
 
   --lat-fg: var(--vscode-foreground, #cccccc);
   --lat-fg-dim: var(--vscode-descriptionForeground, #9d9d9d);
-  --lat-fg-faint: var(--vscode-disabledForeground, #6e7681);
+  /* Themes make disabled text too weak to read, so meta text is mixed here. */
+  --lat-fg-faint: color-mix(in srgb, var(--lat-fg) 62%, var(--lat-bg));
   --lat-icon-fg: var(--vscode-icon-foreground, var(--lat-fg-dim));
   --lat-placeholder: var(--vscode-input-placeholderForeground, var(--lat-fg-faint));
 
@@ -115,10 +116,10 @@
   --lat-green: var(--vscode-gitDecoration-addedResourceForeground, #89d185);
   --lat-red: var(--vscode-errorForeground, #f48771);
   --lat-yellow: var(--vscode-gitDecoration-modifiedResourceForeground, #e2c08d);
-  --lat-blue: var(--vscode-symbolIcon-functionForeground, #569cd6);
-  --lat-purple: var(--vscode-symbolIcon-classForeground, #c586c0);
-  --lat-cyan: var(--vscode-symbolIcon-variableForeground, #4ec9b0);
-  --lat-orange: var(--vscode-symbolIcon-numberForeground, #ce9178);
+  --lat-blue: var(--vscode-charts-blue, #569cd6);
+  --lat-purple: var(--vscode-charts-purple, #c586c0);
+  --lat-cyan: var(--vscode-terminal-ansiCyan, #4ec9b0);
+  --lat-orange: var(--vscode-charts-orange, #ce9178);
   --lat-amber: #d7a94e;
   --lat-teal: #3fbfa0;
   --lat-rose: #d8798f;
@@ -235,10 +236,18 @@ body.vscode-high-contrast-light {
   color-scheme: light;
 }
 
-body.vscode-light {
+body.vscode-light,
+body.vscode-high-contrast-light {
   --lat-scale-3: color-mix(in srgb, #000 4%, var(--lat-bg));
-  /* The theme's disabled grey is too low-contrast for meta text on white. */
-  --lat-fg-faint: #8a8a8a;
+  --lat-fg-faint: color-mix(in srgb, var(--lat-fg) 74%, var(--lat-bg));
+  --lat-kind-sqlite: #0f8a70;
+  --lat-kind-redis: #c8492b;
+  --lat-type-string: #2f74d0;
+  --lat-type-hash: #c0583f;
+  --lat-type-list: #138a70;
+  --lat-type-set: #8b46a8;
+  --lat-type-zset: #9a6f12;
+  --lat-type-stream: #16808a;
   --lat-sql-keyword: #0000ff;
   --lat-sql-string: #a31515;
   --lat-sql-number: #098658;
@@ -282,5 +291,7 @@ body.vscode-high-contrast,
 body.vscode-high-contrast-light {
   --lat-border: var(--vscode-contrastBorder, #ffffff);
   --lat-border-strong: var(--vscode-contrastBorder, #ffffff);
-  --lat-accent-soft: var(--vscode-contrastActiveBorder, #ffbf47);
+  --lat-accent-edge: var(--vscode-contrastBorder, #ffffff);
+  --lat-accent-bg-hover: var(--vscode-button-hoverBackground, var(--lat-accent-soft));
+  --lat-accent-soft: color-mix(in srgb, var(--lat-accent) 26%, var(--lat-bg));
 }

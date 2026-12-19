@@ -21,6 +21,7 @@ import {
 } from '@lattice/ui/core';
 import { KIND_ICONS } from './KindIcon';
 import { useCatalog, useDb } from './store';
+import { plural } from './store/core';
 
 /** Collapse key for the pseudo group that holds connections without one. */
 const UNGROUPED = '__ungrouped';
@@ -784,8 +785,8 @@ function buildTree(catalog: DbCatalog, filter: string): { nodes: TreeNode[]; tab
       icon: 'table',
       iconColor: 'var(--lat-blue)',
       desc: table.columns.some((column) => column.isPrimaryKey)
-        ? `${table.columns.length} cols`
-        : `${table.columns.length} cols · no PK`,
+        ? plural(table.columns.length, 'column')
+        : 'no key',
       meta: table.rowEstimate && table.rowEstimate > 0 ? estimate.format(table.rowEstimate) : undefined,
       title: table.comment ?? table.name,
     }));
@@ -794,7 +795,7 @@ function buildTree(catalog: DbCatalog, filter: string): { nodes: TreeNode[]; tab
       label: view.name,
       icon: 'eye',
       iconColor: 'var(--lat-purple)',
-      desc: `${view.columns.length} cols`,
+      desc: plural(view.columns.length, 'column'),
       meta: 'view',
     }));
     const functionNodes: TreeNode[] = visibleFunctions.map((fn) => ({

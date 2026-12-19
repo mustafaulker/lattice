@@ -131,7 +131,9 @@ function defaultContribution(list: ThemeContribution[]): ThemeContribution | und
       ? ['Default Dark Modern', 'Cursor Dark', 'Default Dark+']
       : kind === 'light'
         ? ['Default Light Modern', 'Cursor Light', 'Default Light+']
-        : ['Default High Contrast', 'Default High Contrast Light'];
+        : vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.HighContrastLight
+          ? ['Default High Contrast Light']
+          : ['Default High Contrast'];
   for (const id of preferred) {
     const match = list.find((theme) => theme.id === id || theme.label === id);
     if (match) return match;

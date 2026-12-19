@@ -86,7 +86,7 @@ export function RedisView({ tab }: { tab: RedisTab }) {
     if (!draft) return;
     const ttl = Number(draft);
     if (!Number.isFinite(ttl) || ttl < 0) {
-      useDb.getState().toast('warning', 'Enter a TTL in seconds, or use Persist.');
+      useDb.getState().toast('warning', 'Enter the seconds until the key expires.');
       return;
     }
     void useDb.getState().redisSetTtl(tab.id, Math.floor(ttl));
@@ -265,7 +265,7 @@ export function RedisView({ tab }: { tab: RedisTab }) {
 
       <div className="db-redis-value">
         {!selected ? (
-          <EmptyState icon="key" title="Select a key" hint="Its type, TTL and value will appear here." />
+          <EmptyState icon="key" title="Select a key" hint="Its type, expiry and value appear here." />
         ) : tab.valueLoading && !value ? (
           <Loading label="Loading key…" />
         ) : value ? (
@@ -310,16 +310,18 @@ export function RedisView({ tab }: { tab: RedisTab }) {
 
             <div className="db-redis-meta">
               <span>
-                TTL
+                Expires in
                 <TextInput
                   className="db-ttl-input"
                   value={tab.ttlDraft}
-                  placeholder="no expiry"
+                  placeholder="never"
+                  aria-label="Seconds until the key expires"
                   onChange={(event) => useDb.getState().setRedisTtlDraft(tab.id, event.target.value)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') applyTtl();
                   }}
                 />
+                s
                 <button type="button" className="lat-btn" onClick={applyTtl}>
                   Set
                 </button>
@@ -328,12 +330,12 @@ export function RedisView({ tab }: { tab: RedisTab }) {
                   className="lat-btn"
                   onClick={() => void useDb.getState().redisSetTtl(tab.id, 0)}
                 >
-                  Persist
+                  Never expire
                 </button>
               </span>
               {value.memoryBytes !== undefined && <span>Memory {formatBytes(value.memoryBytes)}</span>}
               {value.encoding && <span>Encoding {value.encoding}</span>}
-              {value.truncated && <span className="db-warning">truncated</span>}
+              {value.truncated && <span className="db-warning">Only a part is loaded</span>}
             </div>
 
             <div className="db-redis-data">
@@ -583,7 +585,7 @@ function KeyTreeRow({
       <span className={`db-key-badge ${type}`}>{TYPE_SIGNS[type] ?? '?'}</span>
       <span className="name">{row.label}</span>
       {ttl >= 0 && (
-        <span className="ttl" title={`Expires in ${ttl} s`}>
+        <span className="ttl" title={`Expires in ${shortTime(ttl)}`}>
           {shortTime(ttl)}
         </span>
       )}

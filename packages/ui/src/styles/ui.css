@@ -566,7 +566,7 @@ textarea {
   border-radius: var(--lat-radius-sm);
   background: var(--lat-bg-side);
   color: var(--lat-fg-dim);
-  box-shadow: -8px 0 8px -6px color-mix(in srgb, #000000 35%, transparent);
+  box-shadow: 0 0 0 4px var(--lat-bg-side);
   cursor: pointer;
 }
 

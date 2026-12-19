@@ -1193,12 +1193,13 @@
   flex: none;
   align-items: center;
   gap: var(--lat-space-3);
-  padding: var(--lat-space-3) var(--lat-space-5);
+  padding: var(--lat-space-3) var(--lat-space-4) var(--lat-space-3) var(--lat-space-5);
 }
 
 .db-redis-options .lat-select {
+  flex: none;
   height: 22px;
-  padding-left: var(--lat-space-2);
+  padding: 0 var(--lat-space-1);
   border-color: transparent;
   background: transparent;
   color: var(--lat-fg-dim);

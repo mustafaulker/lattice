@@ -319,13 +319,13 @@
   border: 1px solid var(--lat-accent-edge);
   border-left: 1px solid color-mix(in srgb, #000 30%, transparent);
   border-radius: 0 var(--lat-radius-sm) var(--lat-radius-sm) 0;
-  background: var(--lat-accent);
+  background: var(--lat-accent-bg);
   color: var(--lat-accent-fg);
   cursor: pointer;
 }
 
 .db-run-more:hover {
-  background: color-mix(in srgb, var(--lat-accent) 85%, #fff 15%);
+  background: var(--lat-accent-bg-hover);
 }
 
 /* Which server and database this console runs against. */

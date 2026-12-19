@@ -41,7 +41,7 @@ const RAW_TYPES = {
   },
 };
 
-const OID_NAMES: Record<number, string> = {
+const OID_NAMES = Object.entries({
   16: 'bool',
   17: 'bytea',
   18: 'char',
@@ -77,7 +77,7 @@ const OID_NAMES: Record<number, string> = {
   3908: 'tsrange',
   3910: 'tstzrange',
   3912: 'daterange',
-};
+}).map(([oid, name]): [number, string] => [Number(oid), name]);
 
 /** A console. Its connection is its own, so `set`, temporary tables and transactions stay inside it. */
 interface Session {
@@ -107,6 +107,7 @@ const POOL_SIZE = 8;
 /** An open cursor keeps locks on the server. */
 const OPEN_RESULT_IDLE_MS = 5 * 60_000;
 const DISPOSE_TIMEOUT_MS = 2_000;
+const TYPE_NAMES_TIMEOUT_MS = 1_000;
 /** Longest matched value a search sends to the window. */
 const MAX_MATCH = 10_000;
 
@@ -124,6 +125,7 @@ export class PgService implements SqlService {
   private readonly openResults = new Map<string, OpenResult>();
   private readonly sessions = new Map<string, Session>();
   private readonly deadClients = new WeakSet<Client>();
+  private readonly typeNames = new Map(OID_NAMES);
 
   constructor(
     readonly profile: ConnectionProfile,
@@ -383,6 +385,7 @@ export class PgService implements SqlService {
         kept = !!result.resultId;
         if (SESSION_STATE.test(stripLeadingComments(text))) session.holds ??= 'settings';
       }
+      await this.nameTypes(results);
       return {
         results,
         durationMs: Date.now() - started,
@@ -473,7 +476,7 @@ export class PgService implements SqlService {
       if (!more) await this.closeResult(params.resultId);
       return {
         statement: open.statement,
-        columns: columnsFromFields(open.fields),
+        columns: this.columns(open.fields),
         rows: combined.slice(0, count).map(normalizeRow),
         rowCount: Math.min(combined.length, count),
         command: 'SELECT',
@@ -869,7 +872,7 @@ export class PgService implements SqlService {
     const fields = result.fields;
     const pkColumns = meta.columns.filter((column) => column.isPrimaryKey).map((column) => column.name);
     const pkIndexes = pkColumns.map((name) => fields.findIndex((field) => field.name === name));
-    const queryColumns: QueryColumn[] = columnsFromFields(fields).map((column) => {
+    const queryColumns: QueryColumn[] = this.columns(fields).map((column) => {
       const source = meta.columns.find((item) => item.name === column.name);
       return {
         ...column,
@@ -1014,6 +1017,31 @@ export class PgService implements SqlService {
    * Reads the first page of a query through a cursor, so a large table never loads as a whole.
    * With `keepOpen`, the rest stays available to `fetchMore`.
    */
+  private columns(fields: FieldDef[]): QueryColumn[] {
+    return fields.map(({ name, dataTypeID }) => ({
+      name,
+      dataType: this.typeNames.get(dataTypeID) ?? `oid ${dataTypeID}`,
+      typeOid: dataTypeID,
+    }));
+  }
+
+  /** Names the types the server does not ship with, such as enums and arrays. Best effort. */
+  private async nameTypes(results: QueryResult[]): Promise<void> {
+    const columns = results.flatMap((result) => result.columns);
+    const unknown = new Set(columns.flatMap(({ typeOid }) => typeOid ?? []));
+    for (const oid of this.typeNames.keys()) unknown.delete(oid);
+    if (unknown.size === 0) return;
+    const learn = async () => {
+      const { rows } = await this.pool.query<{ oid: number; name: string }>(
+        'select oid, format_type(oid, null) as name from pg_type where oid = any($1::oid[])',
+        [[...unknown]],
+      );
+      for (const { oid, name } of rows) this.typeNames.set(oid, name);
+    };
+    await withinTime(learn(), TYPE_NAMES_TIMEOUT_MS);
+    for (const column of columns) column.dataType = this.typeNames.get(column.typeOid!) ?? column.dataType;
+  }
+
   private async readPage(
     session: Session,
     client: Client,
@@ -1032,7 +1060,7 @@ export class PgService implements SqlService {
       keep = truncated && keepOpen;
       return {
         statement,
-        columns: columnsFromFields(result.fields),
+        columns: this.columns(result.fields),
         rows: rows.slice(0, maxRows).map(normalizeRow),
         rowCount: Math.min(rows.length, maxRows),
         command: 'SELECT',
@@ -1071,7 +1099,7 @@ export class PgService implements SqlService {
     const truncated = rows.length > maxRows;
     return {
       statement,
-      columns: columnsFromFields(result.fields),
+      columns: this.columns(result.fields),
       rows: rows.slice(0, maxRows).map(normalizeRow),
       rowCount: result.rowCount ?? rows.length,
       command: result.command ?? '',
@@ -1265,14 +1293,6 @@ function sslOptions(profile: ConnectionProfile): ClientConfig['ssl'] {
   // As in psql, a CA certificate makes the other modes check the issuer, but not the host name.
   if (ca) return { rejectUnauthorized: true, ca, checkServerIdentity: () => undefined };
   return { rejectUnauthorized: false };
-}
-
-function columnsFromFields(fields: FieldDef[]): QueryColumn[] {
-  return fields.map((field) => ({
-    name: field.name,
-    dataType: OID_NAMES[field.dataTypeID] ?? `oid ${field.dataTypeID}`,
-    typeOid: field.dataTypeID,
-  }));
 }
 
 function normalizeRow(row: unknown[]): (string | null)[] {
