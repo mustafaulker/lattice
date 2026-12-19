@@ -21,6 +21,7 @@ import {
 } from '@lattice/ui/core';
 import { syncEditorTheme } from './theme';
 import { autoFetchSummary } from './format';
+import { syncDraft } from './draftSync';
 import { useGit, type GitTab } from './store';
 import { Header } from './Header';
 import { LogView } from './LogView';
@@ -108,11 +109,7 @@ export function App() {
     };
   }, []);
 
-  useEffect(() => {
-    return useGit.subscribe((state) => {
-      bridge.setState({ message: state.message });
-    });
-  }, []);
+  useEffect(() => syncDraft(), []);
 
   if (!initialized) {
     return (

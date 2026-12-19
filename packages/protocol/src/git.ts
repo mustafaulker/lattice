@@ -170,8 +170,24 @@ export interface GitConfig {
 export type GitOpenViewPayload =
   { kind: 'blame'; path: string } | { kind: 'history'; path: string } | { kind: 'commit'; sha: string };
 
+/** Commit text that is not committed yet; the host keeps it per repository. */
+export interface GitCommitDraft {
+  message: string;
+  amend: boolean;
+  author: string;
+  /** HEAD when it was saved: `amend` is only meant for this commit. */
+  head: string | null;
+}
+
+export interface GitSaveDraftParams {
+  root: string;
+  /** Null when there is nothing left to keep. */
+  draft: GitCommitDraft | null;
+}
+
 export interface GitInitPayload {
   state: GitRepoState | null;
+  draft?: GitCommitDraft;
   config: GitConfig;
   version?: string;
   view?: GitOpenViewPayload;
@@ -411,6 +427,8 @@ export interface GitFileHistoryResult {
 
 export interface GitActionResult {
   ok: boolean;
+  /** Set when the commit exists although a later step failed. */
+  committed?: boolean;
   message?: string;
   stderr?: string;
 }

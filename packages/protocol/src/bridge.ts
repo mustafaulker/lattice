@@ -93,6 +93,7 @@ export const GIT_METHODS = {
   unstageHunks: 'git/unstageHunks',
   discardHunks: 'git/discardHunks',
   commit: 'git/commit',
+  saveDraft: 'git/saveDraft',
   fetch: 'git/fetch',
   pull: 'git/pull',
   push: 'git/push',

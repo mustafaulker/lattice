@@ -825,10 +825,15 @@ export class GitService {
     if (params.push) {
       const pushed = await this.push({});
       if (!pushed.ok) {
-        return { ok: false, message: 'The commit was created, but pushing failed.', stderr: pushed.stderr };
+        return {
+          ok: false,
+          committed: true,
+          message: 'The commit was created, but pushing failed.',
+          stderr: pushed.stderr,
+        };
       }
     }
-    return { ok: true, message: result.stdout.trim().split('\n')[0] };
+    return { ok: true, committed: true, message: result.stdout.trim().split('\n')[0] };
   }
 
   /** Remote names configured in this repository, in config order. */
