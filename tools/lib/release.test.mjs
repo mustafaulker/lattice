@@ -86,9 +86,7 @@ describe('analyzeRelease', () => {
     expect(plan.bump).toBe('patch');
     expect(plan.nextVersion).toBe('0.20.2');
     expect(plan.changelogs.git.Fixed).toEqual(['Fix log filter.']);
-    expect(plan.changelogs.db.Changed).toEqual([
-      'Version aligned with Lattice Git 0.20.2; no Lattice Database changes.',
-    ]);
+    expect(plan.changelogs.db.Changed).toEqual(['No user-facing changes.']);
   });
 
   it('bumps minor for feat and resets patch', () => {
@@ -149,9 +147,7 @@ describe('analyzeRelease', () => {
     expect(plan.bump).toBe('major');
     expect(plan.nextVersion).toBe('1.0.0');
     expect(plan.changelogs.git.Changed).toEqual(['**Breaking:** Drop legacy settings.']);
-    expect(plan.changelogs.db.Changed).toEqual([
-      'Version aligned with Lattice Git 1.0.0; no Lattice Database changes.',
-    ]);
+    expect(plan.changelogs.db.Changed).toEqual(['No user-facing changes.']);
   });
 
   it('fills both changelogs for manual major releases without extension entries', () => {
@@ -161,12 +157,8 @@ describe('analyzeRelease', () => {
       commits: [{ hash: 'a', message: 'docs(repo): refresh readme' }],
     });
     expect(plan.nextVersion).toBe('1.0.0');
-    expect(plan.changelogs.git.Changed).toEqual([
-      'Version aligned with Lattice 1.0.0; no extension-specific changes.',
-    ]);
-    expect(plan.changelogs.db.Changed).toEqual([
-      'Version aligned with Lattice 1.0.0; no extension-specific changes.',
-    ]);
+    expect(plan.changelogs.git.Changed).toEqual(['No user-facing changes.']);
+    expect(plan.changelogs.db.Changed).toEqual(['No user-facing changes.']);
   });
 
   it('rejects empty manual major releases and invalid commit messages', () => {
