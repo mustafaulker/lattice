@@ -32,7 +32,10 @@
     "verify": "npm run typecheck && npm run test",
     "release:zip": "bash tools/make-release.sh",
     "release:notes": "node tools/release-notes.mjs",
-    "bump": "node tools/bump-version.mjs"
+    "release:prepare": "node tools/prepare-release.mjs",
+    "check:commit": "node tools/check-commit.mjs",
+    "bump": "node tools/bump-version.mjs",
+    "prepare": "node tools/setup-hooks.mjs"
   },
   "overrides": {
     "minimatch": "^11.0.8"

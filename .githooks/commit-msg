@@ -1,0 +1,3 @@
+#!/bin/sh
+root=$(git rev-parse --show-toplevel) || exit 0
+exec node "$root/tools/check-commit.mjs" --file "$1"

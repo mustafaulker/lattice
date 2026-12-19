@@ -2,14 +2,23 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'auto follows conventional commits; major is an explicit maintainer release'
+        required: true
+        default: auto
+        type: choice
+        options:
+          - auto
+          - major
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref_name }}
+  group: release-main
   cancel-in-progress: false
 
 jobs:
@@ -25,59 +34,106 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - name: Verify tag matches manifest versions
+      - name: Sync with latest main
         run: |
-          version=$(node -p "require('./package.json').version")
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package version $version"
-            exit 1
+          git fetch origin main --tags
+          git reset --hard origin/main
+      - name: Prepare release
+        id: prepare
+        env:
+          RELEASE_BUMP: ${{ github.event.inputs.bump || 'auto' }}
+        run: |
+          if [ "$RELEASE_BUMP" = "major" ]; then
+            node tools/prepare-release.mjs --major
+          else
+            node tools/prepare-release.mjs
           fi
-          for manifest in packages/ui/package.json packages/protocol/package.json extensions/git/package.json extensions/db/package.json; do
+      - name: Install dependencies
+        if: steps.prepare.outputs.skip != 'true'
+        run: npm ci
+      - name: Verify formatting and tests
+        if: steps.prepare.outputs.skip != 'true'
+        run: |
+          npm run format:check
+          npm run verify
+          npm run test:integration
+      - name: Build release archive
+        if: steps.prepare.outputs.skip != 'true'
+        run: npm run release:zip
+      - name: Smoke-test host bundles
+        if: steps.prepare.outputs.skip != 'true'
+        run: npm run smoke:host
+      - name: Verify manifest versions
+        if: steps.prepare.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.prepare.outputs.version }}
+        run: |
+          for manifest in package.json packages/ui/package.json packages/protocol/package.json extensions/git/package.json extensions/db/package.json; do
             manifest_version=$(node -p "require('./$manifest').version")
-            if [ "$manifest_version" != "$version" ]; then
-              echo "::error::$manifest is $manifest_version, expected $version"
+            if [ "$manifest_version" != "$VERSION" ]; then
+              echo "::error::$manifest is $manifest_version, expected $VERSION"
               exit 1
             fi
           done
-      - run: npm ci
-      - run: npm run format:check
-      - run: npm run verify
-      - run: npm run test:integration
-      - run: npm run release:zip
       - name: Generate checksums
+        if: steps.prepare.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.prepare.outputs.version }}
         run: |
-          version=${GITHUB_REF_NAME#v}
           cd dist
-          sha256sum "lattice-$version.zip" "lattice-git-$version.vsix" "lattice-db-$version.vsix" > SHA256SUMS
+          sha256sum "lattice-$VERSION.zip" "lattice-git-$VERSION.vsix" "lattice-db-$VERSION.vsix" > SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Generate release notes
+        if: steps.prepare.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.prepare.outputs.version }}
+        run: node tools/release-notes.mjs "$VERSION" > dist/release-notes.md
+      - name: Commit version bump and tag
+        if: steps.prepare.outputs.skip != 'true'
+        env:
+          VERSION: ${{ steps.prepare.outputs.version }}
         run: |
-          version=${GITHUB_REF_NAME#v}
-          node tools/release-notes.mjs "$version" > dist/release-notes.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if git diff --cached --quiet; then
+            echo "::error::Release preparation produced no changes"
+            exit 1
+          fi
+          git commit -m "chore(release): $VERSION"
+          git tag -a "v$VERSION" -m "Lattice $VERSION"
+          git push origin HEAD:main
+          git push origin "v$VERSION"
       - name: Create draft release
+        if: steps.prepare.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.prepare.outputs.tag }}
+          VERSION: ${{ steps.prepare.outputs.version }}
         run: |
-          version=${GITHUB_REF_NAME#v}
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Lattice $version" \
+            --title "Lattice $VERSION" \
             --notes-file dist/release-notes.md \
             --draft \
             --verify-tag
       - name: Upload release assets
+        if: steps.prepare.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.prepare.outputs.tag }}
+          VERSION: ${{ steps.prepare.outputs.version }}
         run: |
-          version=${GITHUB_REF_NAME#v}
-          gh release upload "$GITHUB_REF_NAME" \
-            "dist/lattice-$version.zip" \
-            "dist/lattice-git-$version.vsix" \
-            "dist/lattice-db-$version.vsix" \
+          gh release upload "$TAG" \
+            "dist/lattice-$VERSION.zip" \
+            "dist/lattice-git-$VERSION.vsix" \
+            "dist/lattice-db-$VERSION.vsix" \
             "dist/SHA256SUMS" \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
       - name: Publish release
+        if: steps.prepare.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest --verify-tag
+          TAG: ${{ steps.prepare.outputs.tag }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest --verify-tag

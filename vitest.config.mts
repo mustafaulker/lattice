@@ -12,7 +12,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['packages/**/*.test.ts', 'extensions/**/*.test.ts'],
+    include: ['packages/**/*.test.ts', 'extensions/**/*.test.ts', 'tools/**/*.test.mjs'],
     testTimeout: 30_000,
     hookTimeout: 60_000,
   },
