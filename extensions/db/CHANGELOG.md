@@ -13,7 +13,7 @@ Notable changes to Lattice Database, following [Keep a Changelog](https://keepac
 
 ### Changed
 
-- New icon, better light and high contrast themes.
+- New icon, better support for light, high contrast and Cursor themes.
 - Simpler connection form and import.
 - Faster diagram and Redis key browser.
 - Restore tabs, queries and unsaved changes after a restart.

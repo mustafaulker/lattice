@@ -13,7 +13,7 @@ Notable changes to Lattice Git, following [Keep a Changelog](https://keepachange
 
 ### Changed
 
-- New icon, better light and high contrast themes.
+- New icon, calmer diff colors, better support for light, high contrast and Cursor themes.
 - Faster diffs and history.
 - Restore the window and unfinished commits after a restart.
 
@@ -21,6 +21,7 @@ Notable changes to Lattice Git, following [Keep a Changelog](https://keepachange
 
 - Prevent data loss when discarding, staging, rebasing and force pushing.
 - Report failed and slow commands correctly.
+- Show the changes of conflicted files.
 
 ## [0.22.3] - 2026-12-19
 
