@@ -19,6 +19,7 @@ import type {
   GitRebasePlan,
   GitRebasePlanParams,
   GitReflogEntry,
+  GitInsights,
   GitRepoState,
   GitSaveFileResult,
   GitStashEntry,
@@ -52,6 +53,7 @@ export type GitTab =
   | { id: string; kind: 'blame'; title: string; closable: true; path: string }
   | { id: string; kind: 'history'; title: string; closable: true; path: string }
   | { id: 'reflog'; kind: 'reflog'; title: string; closable: true }
+  | { id: 'insights'; kind: 'insights'; title: string; closable: true }
   | {
       id: string;
       kind: 'compare';
@@ -131,6 +133,8 @@ interface GitUiState {
   historyLoading: boolean;
   reflog: GitReflogEntry[] | null;
   reflogLoading: boolean;
+  insights: GitInsights | null;
+  insightsLoading: boolean;
   /** Commits of the open rebase dialog. */
   rebasePlan: GitRebasePlan | null;
   stashEntries: GitStashEntry[];
@@ -177,6 +181,10 @@ interface GitUiState {
   openBlame(path: string): Promise<void>;
   openHistory(path: string): Promise<void>;
   openReflog(): Promise<void>;
+  openInsights(): void;
+  loadInsights(): Promise<void>;
+  /** Shows the commits of one person in the log. */
+  showAuthor(email: string): Promise<void>;
   openCompare(params: { base: string; head?: string; workingTree?: boolean }): void;
   openConsole(): Promise<void>;
   loadConsole(): Promise<void>;
@@ -195,7 +203,7 @@ interface GitUiState {
   setSignoff(value: boolean): void;
   setAuthor(value: string): void;
   setRunHooks(value: boolean): void;
-  toast(kind: ToastItem['kind'], message: string, detail?: string): void;
+  toast(kind: ToastItem['kind'], message: string, detail?: string, action?: ToastItem['action']): void;
   dismissToast(id: string): void;
   setBusy(value: string | null): void;
   setHunks(ids: string[]): void;
@@ -349,6 +357,8 @@ const REPO_DEFAULTS = {
   historyLoading: false,
   reflog: null,
   reflogLoading: false,
+  insights: null,
+  insightsLoading: false,
   rebasePlan: null,
   stashEntries: [],
   worktrees: [],
@@ -665,6 +675,32 @@ export const useGit = create<GitUiState>((set, get) => ({
     loadTabData(get, set, nextActive);
   },
 
+  openInsights() {
+    const tab = { id: 'insights', kind: 'insights', title: 'Insights', closable: true } as const;
+    set((state) => ({
+      activeTab: tab.id,
+      tabs: state.tabs.some((item) => item.id === tab.id) ? state.tabs : [...state.tabs, tab],
+    }));
+    void get().loadInsights();
+  },
+
+  async loadInsights() {
+    if (get().insightsLoading) return;
+    set({ insightsLoading: true });
+    try {
+      set({ insights: await bridge.request<GitInsights>(GIT_METHODS.insights) });
+    } catch (error) {
+      get().toast('error', 'Could not read the history.', errorDetail(error));
+    } finally {
+      set({ insightsLoading: false });
+    }
+  },
+
+  async showAuthor(email) {
+    set({ activeTab: 'log' });
+    await get().loadLog({ author: email, unpushed: false });
+  },
+
   async openReflog() {
     ensureTab(set, get, { id: 'reflog', kind: 'reflog', title: 'Reflog', closable: true });
     set({ reflogLoading: true });
@@ -884,10 +920,11 @@ export const useGit = create<GitUiState>((set, get) => ({
   setRunHooks(value) {
     set({ runHooks: value });
   },
-  toast(kind, message, detail) {
+  toast(kind, message, detail, action) {
     set((state) => {
       // A retrying operation must not bury the view under identical cards.
       if (
+        !action &&
         state.toasts.some(
           (toast) => toast.kind === kind && toast.message === message && toast.detail === detail,
         )
@@ -895,7 +932,11 @@ export const useGit = create<GitUiState>((set, get) => ({
         return {};
       }
       const id = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-      return { toasts: [...state.toasts, { id, kind, message, detail }].slice(-MAX_TOASTS) };
+      // Long enough to notice that something is missing.
+      const timeout = action && kind !== 'error' ? 30_000 : undefined;
+      return {
+        toasts: [...state.toasts, { id, kind, message, detail, action, timeout }].slice(-MAX_TOASTS),
+      };
     });
   },
   dismissToast(id) {
@@ -915,12 +956,19 @@ export const useGit = create<GitUiState>((set, get) => ({
     set({ busy: method });
     try {
       const result = await bridge.request<GitActionResult>(method, params);
+      const { undo: token } = result;
+      const undo = token
+        ? {
+            label: 'Undo',
+            run: () => void get().runAction(GIT_METHODS.undo, { token }, 'Undone.'),
+          }
+        : undefined;
       if (!result.ok) {
         if (result.message !== 'Cancelled.') {
-          get().toast('error', result.message ?? 'Git command failed.', result.stderr);
+          get().toast('error', result.message ?? 'Git command failed.', result.stderr, undo);
         }
-      } else if (success) {
-        get().toast('success', success, result.message || undefined);
+      } else if (success || undo) {
+        get().toast('success', success ?? 'Done.', result.message || undefined, undo);
       }
       await get().refreshAll();
       return result;
@@ -957,31 +1005,33 @@ export const useGit = create<GitUiState>((set, get) => ({
       title: `Discard changes in “${fileName(entry.path)}”?`,
       detail:
         entry.status === 'untracked'
-          ? 'The untracked file will be deleted from disk.'
+          ? 'The new file is deleted from disk. You can undo this right afterwards.'
           : scope === 'worktree'
-            ? 'Unstaged changes will be permanently discarded.'
-            : 'Staged and unstaged changes will be permanently discarded.',
+            ? 'Its unstaged changes are discarded. You can undo this right afterwards.'
+            : 'Its staged and unstaged changes are discarded. You can undo this right afterwards.',
       confirmLabel: 'Discard',
     });
     if (!confirmed) return;
-    const result = await get().runAction(GIT_METHODS.discard, {
-      path: entry.path,
-      origPath: entry.origPath,
-      scope,
-    });
-    if (result.ok && result.message) get().toast('info', result.message);
+    await get().runAction(
+      GIT_METHODS.discard,
+      { path: entry.path, origPath: entry.origPath, scope },
+      `Discarded “${fileName(entry.path)}”.`,
+    );
   },
   async discardEntries(items) {
     if (items.length === 0) return;
-    const result = await get().runAction(GIT_METHODS.discardMany, {
-      entries: items.map(({ entry, scope }) => ({
-        path: entry.path,
-        origPath: entry.origPath,
-        // A row from the Changes group only discards unstaged work; a staged row discards both.
-        scope: scope === 'staged' ? 'all' : 'worktree',
-      })),
-    });
-    if (result.ok && result.message) get().toast('info', result.message);
+    await get().runAction(
+      GIT_METHODS.discardMany,
+      {
+        entries: items.map(({ entry, scope }) => ({
+          path: entry.path,
+          origPath: entry.origPath,
+          // A row from the Changes group only discards unstaged work; a staged row discards both.
+          scope: scope === 'staged' ? 'all' : 'worktree',
+        })),
+      },
+      `Discarded ${items.length} ${items.length === 1 ? 'file' : 'files'}.`,
+    );
   },
   async resolveConflict(path, side) {
     await get().runAction(

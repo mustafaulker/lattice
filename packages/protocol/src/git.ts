@@ -431,6 +431,19 @@ export interface GitActionResult {
   committed?: boolean;
   message?: string;
   stderr?: string;
+  /** Present when `git/undo` can reverse the action. */
+  undo?: string;
+}
+
+/** Figures about the history of the current branch. */
+export interface GitInsights {
+  authors: { name: string; email: string }[];
+  /** Commits of the last year, newest first: time in seconds and position in `authors`. */
+  commits: [time: number, author: number][];
+  /** Files with the most commits in the last 90 days. */
+  files: { path: string; commits: number }[];
+  /** There are more commits than were read. */
+  truncated: boolean;
 }
 
 /** History editing actions that rewrite local unpushed commits. */

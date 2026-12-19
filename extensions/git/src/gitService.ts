@@ -49,6 +49,7 @@ import type {
   GitReflogEntry,
   GitResolveConflictParams,
   GitRenameBranchParams,
+  GitInsights,
   GitRepoState,
   GitResetParams,
   GitSquashParams,
@@ -322,6 +323,44 @@ export class GitService {
       })
       .filter((branch): branch is GitContainingBranch => branch !== null)
       .sort((a, b) => Number(!!b.isCurrent) - Number(!!a.isCurrent) || a.name.localeCompare(b.name));
+  }
+
+  /** Who committed when, and which files change most, on the current branch. */
+  async insights(): Promise<GitInsights> {
+    const limit = 20_000;
+    const [log, names] = await Promise.all([
+      this.run(['log', '--since=53.weeks', '-n', String(limit), '--format=%at%x00%aN%x00%aE', 'HEAD', '--']),
+      this.run([
+        'log',
+        '--no-merges',
+        '--since=90.days',
+        '-n',
+        '2000',
+        '--format=',
+        '--name-only',
+        '-z',
+        'HEAD',
+        '--',
+      ]),
+    ]);
+    const authors: GitInsights['authors'] = [];
+    const positions = new Map<string, number>();
+    const commits = log.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((line): [number, number] => {
+        const [time, name = '', email = ''] = line.split('\0');
+        const key = email.toLowerCase();
+        if (!positions.has(key)) positions.set(key, authors.push({ name, email }) - 1);
+        return [Number(time), positions.get(key)!];
+      });
+    const counts = new Map<string, number>();
+    for (const name of names.stdout.split('\0')) if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+    const files = [...counts]
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, 12)
+      .map(([file, count]) => ({ path: file, commits: count }));
+    return { authors, commits, files, truncated: commits.length >= limit };
   }
 
   /** The `%G?` signature letter. Git starts gpg or ssh for it, so the log does not include it. */
@@ -1740,8 +1779,17 @@ function assertRef(value: string): string {
 
 /** `git` found through PATH; Windows also searches the working folder, which is the repository. */
 let windowsGit: string | undefined;
+let configuredGit: string[] = [];
+
+/** Programs to try before the PATH, from the settings of the user. */
+export function setGitPath(paths: string[]): void {
+  configuredGit = paths.filter((item) => path.isAbsolute(item));
+}
 
 async function gitCommand(): Promise<string | null> {
+  for (const candidate of configuredGit) {
+    if ((await fs.stat(candidate).catch(() => null))?.isFile()) return candidate;
+  }
   if (process.platform !== 'win32') return 'git';
   windowsGit ??= await findOnPath('git.exe', process.env.PATH ?? '');
   return windowsGit ?? null;

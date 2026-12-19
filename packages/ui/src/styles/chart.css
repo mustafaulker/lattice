@@ -309,3 +309,85 @@ body.vscode-high-contrast .lat-chart .area,
 body.vscode-high-contrast-light .lat-chart .area {
   opacity: 0.3;
 }
+
+.lat-heatmap text {
+  fill: var(--lat-fg-dim);
+  font-family: var(--lat-font);
+  font-size: var(--lat-label-size);
+}
+
+.lat-heatmap rect {
+  fill: color-mix(in srgb, var(--lat-series-1) var(--level, 0%), var(--lat-surface-3));
+}
+
+.lat-heatmap rect:hover {
+  stroke: var(--lat-fg);
+}
+
+.lat-heatmap .l1 {
+  --level: 32%;
+}
+.lat-heatmap .l2 {
+  --level: 55%;
+}
+.lat-heatmap .l3 {
+  --level: 78%;
+}
+.lat-heatmap .l4 {
+  --level: 100%;
+}
+
+.lat-ranking {
+  display: flex;
+  flex-direction: column;
+}
+
+.lat-ranking button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px var(--lat-space-4);
+  padding: var(--lat-space-2) var(--lat-space-3);
+  border: 0;
+  border-radius: var(--lat-radius-sm);
+  background: transparent;
+  color: var(--lat-fg);
+  font: inherit;
+  font-size: var(--lat-ui-size);
+  text-align: left;
+}
+
+.lat-ranking button:not(:disabled) {
+  cursor: pointer;
+}
+
+.lat-ranking button:not(:disabled):hover {
+  background: var(--lat-bg-hover);
+}
+
+.lat-ranking .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lat-ranking .count {
+  color: var(--lat-fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.lat-ranking .track {
+  overflow: hidden;
+  height: 5px;
+  grid-column: 1 / -1;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--lat-series-1) 14%, transparent);
+}
+
+.lat-ranking .track > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--lat-series-1);
+  transform-origin: left;
+  animation: lat-chart-reveal var(--lat-slow) var(--lat-ease-out);
+}

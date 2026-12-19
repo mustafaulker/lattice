@@ -30,6 +30,7 @@ import { ChangesView } from './ChangesView';
 import { DiffView } from './DiffView';
 import { BlameView } from './BlameView';
 import { HistoryView } from './HistoryView';
+import { InsightsView } from './InsightsView';
 import { ReflogView } from './ReflogView';
 import { CompareView } from './CompareView';
 import { RebaseDialog } from './RebaseDialog';
@@ -44,6 +45,7 @@ const TAB_ICONS: Record<GitTab['kind'], IconName> = {
   blame: 'user',
   history: 'history',
   reflog: 'history',
+  insights: 'chart',
   compare: 'columns',
   console: 'terminal',
 };
@@ -206,6 +208,7 @@ export function App() {
           {activeTab.kind === 'blame' && <BlameView />}
           {activeTab.kind === 'history' && <HistoryView />}
           {activeTab.kind === 'reflog' && <ReflogView />}
+          {activeTab.kind === 'insights' && <InsightsView />}
           {activeTab.kind === 'compare' && <CompareView tab={activeTab} />}
           {activeTab.kind === 'console' && <ConsoleView />}
         </div>

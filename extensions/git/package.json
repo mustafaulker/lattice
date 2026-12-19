@@ -34,6 +34,7 @@
   ],
   "activationEvents": [
     "onStartupFinished",
+    "onWebviewPanel:lattice.git",
     "onCommand:lattice.git.open",
     "onCommand:lattice.git.blameFile",
     "onCommand:lattice.git.fileHistory"

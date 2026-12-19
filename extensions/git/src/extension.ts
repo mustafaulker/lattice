@@ -3,8 +3,8 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { formatAutoFetchInterval, type GitOpenViewPayload, type GitRepoState } from '@lattice/protocol';
 import { AutoFetcher } from './autoFetch';
-import { GitPanel, readAutoFetchConfig } from './gitPanel';
-import { GitService } from './gitService';
+import { GitPanel, readAutoFetchConfig, type GitPanelHooks } from './gitPanel';
+import { GitService, setGitPath } from './gitService';
 
 class GitExtension {
   private service: GitService | null = null;
@@ -42,6 +42,12 @@ class GitExtension {
     return this.service ? vscode.Uri.file(this.service.root) : undefined;
   }
 
+  /** The editor's own setting for a Git that is not on the PATH. A workspace cannot set it. */
+  private readGitPath(): void {
+    const value = vscode.workspace.getConfiguration('git').inspect<string | string[]>('path')?.globalValue;
+    setGitPath(typeof value === 'string' ? [value] : (value ?? []));
+  }
+
   private config(): vscode.WorkspaceConfiguration {
     return vscode.workspace.getConfiguration('lattice.git', this.configScope());
   }
@@ -51,6 +57,7 @@ class GitExtension {
   }
 
   async start(): Promise<void> {
+    this.readGitPath();
     // Paint the launcher immediately and discover the repository after the
     // window has settled, so opening the editor never waits on git.
     this.statusBar.text = '$(git-branch) Lattice Git';
@@ -64,6 +71,7 @@ class GitExtension {
       vscode.workspace.onDidChangeWorkspaceFolders(() => void this.reset()),
       vscode.window.onDidChangeActiveColorTheme(() => void GitPanel.current?.refreshTheme()),
       vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration('git.path')) this.readGitPath();
         if (event.affectsConfiguration('lattice.git')) {
           void this.refresh();
           GitPanel.current?.postConfig();
@@ -104,10 +112,29 @@ class GitExtension {
       );
       return;
     }
-    GitPanel.show(this.context, service, () => void this.refreshStatus(), view, {
-      autoFetchStatus: () => this.autoFetch.status(),
-      onRemoteActivity: () => this.autoFetch.noteFetch(),
-    }).reveal();
+    GitPanel.show(this.context, service, () => void this.refreshStatus(), view, this.panelHooks).reveal();
+  }
+
+  private readonly panelHooks: GitPanelHooks = {
+    autoFetchStatus: () => this.autoFetch.status(),
+    onRemoteActivity: () => this.autoFetch.noteFetch(),
+  };
+
+  /** The editor brings the window back after a restart. */
+  async restorePanel(panel: vscode.WebviewPanel): Promise<void> {
+    const service = await this.ensureService();
+    if (!service || GitPanel.current) {
+      panel.dispose();
+      return;
+    }
+    GitPanel.attach(
+      panel,
+      this.context,
+      service,
+      () => void this.refreshStatus(),
+      undefined,
+      this.panelHooks,
+    );
   }
 
   async blameActiveFile(): Promise<void> {
@@ -283,6 +310,9 @@ async function findService(): Promise<GitService | null> {
 export function activate(context: vscode.ExtensionContext): void {
   const git = new GitExtension(context);
   context.subscriptions.push(
+    vscode.window.registerWebviewPanelSerializer(GitPanel.viewType, {
+      deserializeWebviewPanel: (panel) => git.restorePanel(panel),
+    }),
     vscode.commands.registerCommand('lattice.git.open', () => git.openPanel()),
     vscode.commands.registerCommand('lattice.git.refresh', () => git.refresh()),
     vscode.commands.registerCommand('lattice.git.blameFile', () => git.blameActiveFile()),

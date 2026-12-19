@@ -577,6 +577,11 @@ export function LogView() {
                     onClick={() => void goToCommit()}
                   />
                   <IconButton
+                    icon="chart"
+                    label="Insights: when, who and where"
+                    onClick={() => useGit.getState().openInsights()}
+                  />
+                  <IconButton
                     icon="history"
                     label="Reflog: restore lost commits"
                     onClick={() => void useGit.getState().openReflog()}
@@ -1196,7 +1201,7 @@ function CommitDetails({
             }}
             title={file.path}
           >
-            <span className={`status ${file.status}`}>{statusFromDiff(file.status)}</span>
+            <span className={`git-file-status ${file.status}`}>{statusFromDiff(file.status)}</span>
             <span className="path">
               <span className="dir">{dirPrefix(file.path)}</span>
               {fileName(file.path)}

@@ -740,6 +740,7 @@ function CommitPanel() {
             }
           }}
         />
+        <SubjectHint message={message} />
         {showOptions && (
           <>
             <div className="git-commit-options">
@@ -814,6 +815,22 @@ function CommitPanel() {
       </div>
       {menu}
     </aside>
+  );
+}
+
+/** Git tools cut a long first line off, so its length shows once it matters. */
+function SubjectHint({ message }: { message: string }) {
+  const [subject = '', second] = message.split('\n');
+  if (second?.trim()) {
+    return (
+      <div className="git-subject long">Leave the second line empty, so the first one stays the title.</div>
+    );
+  }
+  if (subject.length <= 50) return null;
+  return (
+    <div className={`git-subject ${subject.length > 72 ? 'long' : ''}`}>
+      First line: {subject.length} of 72 characters
+    </div>
   );
 }
 

@@ -145,6 +145,8 @@ export const GIT_METHODS = {
   consoleClear: 'git/consoleClear',
   discardLines: 'git/discardLines',
   discardMany: 'git/discardMany',
+  undo: 'git/undo',
+  insights: 'git/insights',
   resolveConflict: 'git/resolveConflict',
   cherryPickMany: 'git/cherryPickMany',
   revertMany: 'git/revertMany',

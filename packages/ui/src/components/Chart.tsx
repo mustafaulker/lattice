@@ -503,3 +503,108 @@ export function StatTile({
     </div>
   );
 }
+
+const DAY_NAMES = ['Mon', '', 'Wed', '', 'Fri', '', ''];
+
+/** One cell per day, one column per week, darker for more. `counts` starts on a Monday. */
+export function Heatmap({
+  start,
+  counts,
+  unit,
+  label,
+}: {
+  start: Date;
+  counts: number[];
+  /** Names what is counted: one, and several. */
+  unit: [one: string, many: string];
+  label: string;
+}) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const left = 30;
+  const top = 16;
+  const weeks = Math.ceil(counts.length / 7);
+  const step = Math.max(8, Math.min(17, (width - left) / weeks));
+  const shown = Math.min(weeks, Math.floor((width - left) / step));
+  const first = weeks - shown;
+  // Four steps by rank, so one extreme day does not turn all others pale.
+  const sorted = counts.filter(Boolean).sort((a, b) => a - b);
+  const limits = [0.25, 0.5, 0.75].map((share) => sorted[Math.floor(sorted.length * share)] ?? 0);
+  const level = (count: number) => (count === 0 ? 0 : 1 + limits.filter((limit) => count > limit).length);
+  const dateOf = (index: number) => {
+    const date = new Date(start);
+    date.setDate(date.getDate() + index);
+    return date;
+  };
+
+  return (
+    <div className="lat-heatmap" ref={ref}>
+      {width > 0 && (
+        <svg width={width} height={top + step * 7} role="img" aria-label={label}>
+          {DAY_NAMES.map((name, day) => (
+            <text key={day} x={0} y={top + step * (day + 0.5) + 3.5}>
+              {name}
+            </text>
+          ))}
+          {Array.from({ length: shown }, (_, column) => {
+            const week = first + column;
+            const monday = dateOf(week * 7);
+            const isNewMonth = monday.getDate() <= 7;
+            return (
+              <g key={week} transform={`translate(${left + column * step} ${top})`}>
+                {isNewMonth && column < shown - 1 && (
+                  <text x={0} y={-6}>
+                    {monday.toLocaleDateString(undefined, { month: 'short' })}
+                  </text>
+                )}
+                {counts.slice(week * 7, week * 7 + 7).map((count, day) => (
+                  <rect
+                    key={day}
+                    className={`l${level(count)}`}
+                    y={day * step}
+                    width={step - 2.5}
+                    height={step - 2.5}
+                    rx={2.5}
+                  >
+                    <title>
+                      {`${count} ${count === 1 ? unit[0] : unit[1]}, ${dateOf(week * 7 + day).toLocaleDateString(undefined, { dateStyle: 'medium' })}`}
+                    </title>
+                  </rect>
+                ))}
+              </g>
+            );
+          })}
+        </svg>
+      )}
+    </div>
+  );
+}
+
+/** A ranking: names with bars that share one scale. */
+export function Ranking({
+  items,
+  onSelect,
+}: {
+  items: { name: string; title?: string; value: number }[];
+  onSelect?: (index: number) => void;
+}) {
+  const largest = Math.max(1, ...items.map((item) => item.value));
+  return (
+    <div className="lat-ranking">
+      {items.map((item, index) => (
+        <button
+          type="button"
+          key={index}
+          disabled={!onSelect}
+          title={item.title ?? item.name}
+          onClick={() => onSelect?.(index)}
+        >
+          <span className="name">{item.name}</span>
+          <span className="count">{formatNumber(item.value)}</span>
+          <span className="track">
+            <span style={{ width: `${(item.value / largest) * 100}%` }} />
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
