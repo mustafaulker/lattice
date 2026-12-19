@@ -1,7 +1,8 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { GitBlameLine } from '@lattice/protocol';
-import { ContextMenu, EmptyState, Icon, IconButton, Loading, type MenuEntry } from '@lattice/ui/core';
+import { EmptyState, Icon, IconButton, Loading, type MenuEntry } from '@lattice/ui/core';
+import { useMenu } from './rowList';
 import { useGit } from './store';
 import { displayTime, fileName, shortSha } from './format';
 
@@ -15,7 +16,7 @@ export function BlameView() {
   const tab = tabs.find((item) => item.id === activeTab);
   const path = tab?.kind === 'blame' ? tab.path : '';
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null);
+  const { menu, openMenu } = useMenu();
 
   const lineEntries = (line: GitBlameLine): MenuEntry[] => [
     {
@@ -117,8 +118,7 @@ export function BlameView() {
                     void useGit.getState().handleOpenView({ kind: 'commit', sha: line.sha })
                   }
                   onContextMenu={(event) => {
-                    event.preventDefault();
-                    setMenu({ x: event.clientX, y: event.clientY, entries: lineEntries(line) });
+                    openMenu(event, lineEntries(line));
                   }}
                 >
                   {firstOfGroup ? (
@@ -138,7 +138,7 @@ export function BlameView() {
           })}
         </div>
       </div>
-      {menu && <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
+      {menu}
     </div>
   );
 }

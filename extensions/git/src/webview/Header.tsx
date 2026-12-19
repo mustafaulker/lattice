@@ -1,11 +1,11 @@
-import { useState, type MouseEvent } from 'react';
 import {
   GIT_METHODS,
   formatAutoFetchInterval,
   type GitAutoFetchMode,
   type GitAutoFetchTags,
 } from '@lattice/protocol';
-import { Button, ContextMenu, Icon, IconButton, type MenuEntry } from '@lattice/ui/core';
+import { Button, Icon, IconButton, type MenuEntry } from '@lattice/ui/core';
+import { useMenu } from './rowList';
 import { useGit } from './store';
 import { autoFetchSummary, displayTime } from './format';
 
@@ -21,12 +21,7 @@ export function Header() {
   const autoFetchStatus = useGit((state) => state.autoFetchStatus);
   const busy = useGit((state) => state.busy);
   const stashEntries = useGit((state) => state.stashEntries);
-  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null);
-
-  const openMenu = (event: MouseEvent, entries: MenuEntry[]) => {
-    event.preventDefault();
-    setMenu({ x: event.clientX, y: event.clientY, entries });
-  };
+  const { menu, openMenu } = useMenu();
 
   const autoFetch = config.autoFetch;
   const updateConfig = (key: string, value: unknown) => void useGit.getState().updateConfig(key, value);
@@ -383,7 +378,7 @@ export function Header() {
       )}
       <IconButton icon="refresh" label="Refresh" onClick={() => void useGit.getState().refreshAll()} />
 
-      {menu && <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
+      {menu}
     </div>
   );
 }

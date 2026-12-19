@@ -1,9 +1,7 @@
-import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, type MouseEvent, type ReactNode } from 'react';
 import { GIT_METHODS } from '@lattice/protocol';
 import type { GitRef, GitStashEntry } from '@lattice/protocol';
 import {
-  Checkbox,
-  ContextMenu,
   Icon,
   IconButton,
   SearchInput,
@@ -12,6 +10,7 @@ import {
   type MenuEntry,
 } from '@lattice/ui/core';
 import { useGit } from './store';
+import { RowCheckbox, useMenu, useRowList } from './rowList';
 import { useMultiSelect } from './selection';
 import { displayTime, fileName } from './format';
 
@@ -30,8 +29,9 @@ export function RefsPane() {
     'lattice.git.collapsedRefGroups',
     [],
   );
-  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null);
+  const { menu, openMenu } = useMenu();
   const multi = useMultiSelect();
+  const list = useRowList();
   const myEmail = repo.user?.email.trim().toLowerCase() ?? '';
 
   const locals = useMemo(() => {
@@ -245,34 +245,30 @@ export function RefsPane() {
       { separator: true },
       { label: 'Copy Name', icon: 'copy', onSelect: () => void useGit.getState().copy(ref.name) },
     );
-    setMenu({ x: event.clientX, y: event.clientY, entries });
+    openMenu(event, entries);
   };
 
   const openStashMenu = (event: MouseEvent, entry: GitStashEntry) => {
     event.preventDefault();
     event.stopPropagation();
-    setMenu({
-      x: event.clientX,
-      y: event.clientY,
-      entries: [
-        {
-          label: 'Apply',
-          icon: 'arrow-down',
-          onSelect: () => void useGit.getState().stashAction('apply', entry.index),
-        },
-        {
-          label: 'Pop',
-          icon: 'arrow-up',
-          onSelect: () => void useGit.getState().stashAction('pop', entry.index),
-        },
-        {
-          label: 'Drop',
-          icon: 'trash',
-          danger: true,
-          onSelect: () => void useGit.getState().stashAction('drop', entry.index),
-        },
-      ],
-    });
+    openMenu(event, [
+      {
+        label: 'Apply',
+        icon: 'arrow-down',
+        onSelect: () => void useGit.getState().stashAction('apply', entry.index),
+      },
+      {
+        label: 'Pop',
+        icon: 'arrow-up',
+        onSelect: () => void useGit.getState().stashAction('pop', entry.index),
+      },
+      {
+        label: 'Drop',
+        icon: 'trash',
+        danger: true,
+        onSelect: () => void useGit.getState().stashAction('drop', entry.index),
+      },
+    ]);
   };
 
   const filterTo = (ref: GitRef) => {
@@ -289,6 +285,8 @@ export function RefsPane() {
     return (
       <div
         key={ref.fullName}
+        data-row={ref.fullName}
+        tabIndex={isSelected(ref.name) ? 0 : -1}
         className={`git-ref-row ${isSelected(ref.name) ? 'selected' : ''} ${checked ? 'checked' : ''}`}
         onMouseDown={(event) => {
           if (event.shiftKey) event.preventDefault();
@@ -307,34 +305,30 @@ export function RefsPane() {
           if (selectedNames.length > 0 && multi.isSelected(ref.name)) {
             event.preventDefault();
             event.stopPropagation();
-            setMenu({
-              x: event.clientX,
-              y: event.clientY,
-              entries: [
-                {
-                  label: `Delete ${selectedNames.length} Branches`,
-                  icon: 'trash',
-                  danger: true,
-                  onSelect: () => void useGit.getState().deleteBranches(selectedNames),
-                },
-                {
-                  label: `Force Delete ${selectedNames.length} Branches`,
-                  icon: 'trash',
-                  danger: true,
-                  onSelect: () => void useGit.getState().deleteBranches(selectedNames, true),
-                },
-                {
-                  label: 'Copy Branch Names',
-                  icon: 'copy',
-                  onSelect: () =>
-                    void useGit
-                      .getState()
-                      .copy(selectedNames.join('\n'), `Copied ${selectedNames.length} branch names.`),
-                },
-                { separator: true },
-                { label: 'Clear Selection', icon: 'close', onSelect: () => multi.clear() },
-              ],
-            });
+            openMenu(event, [
+              {
+                label: `Delete ${selectedNames.length} Branches`,
+                icon: 'trash',
+                danger: true,
+                onSelect: () => void useGit.getState().deleteBranches(selectedNames),
+              },
+              {
+                label: `Force Delete ${selectedNames.length} Branches`,
+                icon: 'trash',
+                danger: true,
+                onSelect: () => void useGit.getState().deleteBranches(selectedNames, true),
+              },
+              {
+                label: 'Copy Branch Names',
+                icon: 'copy',
+                onSelect: () =>
+                  void useGit
+                    .getState()
+                    .copy(selectedNames.join('\n'), `Copied ${selectedNames.length} branch names.`),
+              },
+              { separator: true },
+              { label: 'Clear Selection', icon: 'close', onSelect: () => multi.clear() },
+            ]);
             return;
           }
           if (multi.count > 0) multi.clear();
@@ -349,9 +343,9 @@ export function RefsPane() {
           onClick={(event) => event.stopPropagation()}
           onDoubleClick={(event) => event.stopPropagation()}
         >
-          <Checkbox
+          <RowCheckbox
             checked={checked}
-            onChange={(_next, event) => {
+            onChange={(event) => {
               if (ref.isCurrent) return;
               if (event.shiftKey) multi.rangeTo(ref.name, selectableNames);
               else multi.toggle(ref.name);
@@ -365,6 +359,7 @@ export function RefsPane() {
         {!ref.isCurrent && (
           <button
             type="button"
+            tabIndex={-1}
             className={`lat-iconbtn git-ref-star ${favorite ? 'on' : ''}`}
             title={favorite ? 'Remove from favorites' : 'Add to favorites'}
             onClick={(event) => {
@@ -414,8 +409,10 @@ export function RefsPane() {
             <IconButton icon="close" label="Clear selection" onClick={multi.clear} />
           </div>
         )}
-        <div className="lat-side-body flush">
+        <div className="lat-side-body flush" {...list}>
           <div
+            data-row="unpushed"
+            tabIndex={0}
             className={`git-ref-row ${filter.unpushed ? 'selected' : ''}`}
             onClick={() => void useGit.getState().loadLog({ all: false, branch: null, unpushed: true })}
             title="Commits that are not on the upstream yet"
@@ -429,6 +426,8 @@ export function RefsPane() {
             )}
           </div>
           <div
+            data-row="all"
+            tabIndex={filter.all ? 0 : -1}
             className={`git-ref-row ${filter.all ? 'selected' : ''}`}
             onClick={() => void useGit.getState().loadLog({ all: true, branch: null, unpushed: false })}
           >
@@ -472,33 +471,26 @@ export function RefsPane() {
               {repo.remotes.map((remote) => (
                 <div
                   key={remote.name}
+                  data-row={`remote:${remote.name}`}
+                  tabIndex={-1}
                   className="git-ref-row"
                   title={remote.url}
                   onContextMenu={(event) => {
-                    event.preventDefault();
-                    setMenu({
-                      x: event.clientX,
-                      y: event.clientY,
-                      entries: [
-                        {
-                          label: `Fetch ${remote.name}`,
-                          icon: 'refresh',
-                          onSelect: () =>
-                            void useGit
-                              .getState()
-                              .runAction(
-                                GIT_METHODS.fetch,
-                                { remote: remote.name },
-                                `Fetched ${remote.name}.`,
-                              ),
-                        },
-                        {
-                          label: 'Copy URL',
-                          icon: 'copy',
-                          onSelect: () => void useGit.getState().copy(remote.url),
-                        },
-                      ],
-                    });
+                    openMenu(event, [
+                      {
+                        label: `Fetch ${remote.name}`,
+                        icon: 'refresh',
+                        onSelect: () =>
+                          void useGit
+                            .getState()
+                            .runAction(GIT_METHODS.fetch, { remote: remote.name }, `Fetched ${remote.name}.`),
+                      },
+                      {
+                        label: 'Copy URL',
+                        icon: 'copy',
+                        onSelect: () => void useGit.getState().copy(remote.url),
+                      },
+                    ]);
                   }}
                 >
                   <span className="ref-spacer" />
@@ -521,6 +513,8 @@ export function RefsPane() {
               {remotes.map((ref) => (
                 <div
                   key={ref.fullName}
+                  data-row={ref.fullName}
+                  tabIndex={isSelected(ref.name) ? 0 : -1}
                   className={`git-ref-row ${isSelected(ref.name) ? 'selected' : ''}`}
                   onClick={() => filterTo(ref)}
                   onContextMenu={(event) => openRefMenu(event, ref)}
@@ -545,6 +539,8 @@ export function RefsPane() {
               {tags.map((ref) => (
                 <div
                   key={ref.fullName}
+                  data-row={ref.fullName}
+                  tabIndex={isSelected(ref.name) ? 0 : -1}
                   className={`git-ref-row ${isSelected(ref.name) ? 'selected' : ''}`}
                   onClick={() => filterTo(ref)}
                   onContextMenu={(event) => openRefMenu(event, ref)}
@@ -568,31 +564,28 @@ export function RefsPane() {
               {worktrees.map((worktree) => (
                 <div
                   key={worktree.path}
+                  data-row={`worktree:${worktree.path}`}
+                  tabIndex={-1}
                   className="git-ref-row git-worktree-row"
                   title={worktree.path}
                   onContextMenu={(event) => {
-                    event.preventDefault();
-                    setMenu({
-                      x: event.clientX,
-                      y: event.clientY,
-                      entries: [
-                        {
-                          label: 'Copy Path',
-                          icon: 'copy',
-                          onSelect: () => void useGit.getState().copy(worktree.path),
-                        },
-                        ...(worktree.isMain
-                          ? []
-                          : ([
-                              {
-                                label: 'Remove Worktree…',
-                                icon: 'trash',
-                                danger: true,
-                                onSelect: () => void useGit.getState().removeWorktree(worktree.path),
-                              },
-                            ] as MenuEntry[])),
-                      ],
-                    });
+                    openMenu(event, [
+                      {
+                        label: 'Copy Path',
+                        icon: 'copy',
+                        onSelect: () => void useGit.getState().copy(worktree.path),
+                      },
+                      ...(worktree.isMain
+                        ? []
+                        : ([
+                            {
+                              label: 'Remove Worktree…',
+                              icon: 'trash',
+                              danger: true,
+                              onSelect: () => void useGit.getState().removeWorktree(worktree.path),
+                            },
+                          ] as MenuEntry[])),
+                    ]);
                   }}
                 >
                   <span className="ref-spacer" />
@@ -615,6 +608,8 @@ export function RefsPane() {
               {visibleStashes.map((entry) => (
                 <div
                   key={entry.ref}
+                  data-row={entry.ref}
+                  tabIndex={-1}
                   className="git-ref-row"
                   onContextMenu={(event) => openStashMenu(event, entry)}
                   title={`${entry.message} — ${displayTime(entry.time)}`}
@@ -681,7 +676,7 @@ export function RefsPane() {
           </button>
         </div>
       </div>
-      {menu && <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />}
+      {menu}
     </>
   );
 }
@@ -705,6 +700,7 @@ function Group({
     <div className="git-ref-group">
       <button
         type="button"
+        data-row={`group:${id}`}
         className="lat-group-title git-ref-group-head"
         aria-expanded={!closed}
         title={`${closed ? 'Expand' : 'Collapse'} ${id}`}

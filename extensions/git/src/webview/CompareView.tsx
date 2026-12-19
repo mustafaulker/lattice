@@ -3,6 +3,7 @@ import type { FileDiff, GitCommitFile, GitCompareResult } from '@lattice/protoco
 import { GIT_METHODS } from '@lattice/protocol';
 import { EmptyState, Icon, IconButton, Loading } from '@lattice/ui/core';
 import { bridge, errorDetail } from '@lattice/ui/core';
+import { useRowList } from './rowList';
 import { useGit, type GitTab } from './store';
 import { DiffView } from './DiffView';
 import { sameDiff } from './diffSelection';
@@ -19,6 +20,7 @@ export function CompareView({ tab }: { tab: CompareTab }) {
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
 
+  const list = useRowList();
   const compareSeq = useRef(0);
   const diffSeq = useRef(0);
 
@@ -162,10 +164,12 @@ export function CompareView({ tab }: { tab: CompareTab }) {
             hint={`${tab.base} and ${rightLabel} have the same content.`}
           />
         ) : (
-          <div className="git-compare-files">
+          <div className="git-compare-files" {...list}>
             {files.map((file) => (
               <div
                 key={`${file.path}:${file.origPath ?? ''}`}
+                data-row={file.path}
+                tabIndex={selected?.path === file.path ? 0 : -1}
                 className={`git-compare-row ${selected?.path === file.path ? 'selected' : ''}`}
                 onClick={() => void selectFile(file)}
                 title={file.origPath ? `${file.origPath} → ${file.path}` : file.path}

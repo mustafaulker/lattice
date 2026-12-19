@@ -805,6 +805,7 @@
 }
 
 .git-change-row:hover .row-actions,
+.git-change-row:focus-within .row-actions,
 .git-change-row.selected .row-actions {
   opacity: 1;
 }
@@ -1985,6 +1986,13 @@
 .git-history-row {
   user-select: none;
 }
+
+/* Rows fill their list, so the focus ring goes inside. */
+[data-row]:focus-visible,
+.git-log-scroll:focus-visible {
+  outline-offset: -2px;
+}
+
 .git-log-check-cell,
 .git-change-check {
   display: flex;
@@ -2361,6 +2369,7 @@
 }
 
 .git-ref-row:hover .git-ref-star,
+.git-ref-row:focus-within .git-ref-star,
 .git-ref-row.checked .git-ref-star,
 .git-ref-star.on {
   opacity: 1;
