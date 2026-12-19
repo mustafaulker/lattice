@@ -234,11 +234,18 @@ class GitExtension {
     watcher.onDidDelete(this.schedule, null, this.disposables);
     this.disposables.push(watcher);
 
+    // HEAD, the index and packed refs sit directly in .git; loose refs are below refs. Watching
+    // all of .git would open a watcher per object on Linux, where recursion is emulated.
+    this.watchGit(path.join(root, '.git'), false);
+    this.watchGit(path.join(root, '.git', 'refs'), true);
+  }
+
+  private watchGit(target: string, recursive: boolean): void {
     try {
-      const gitWatcher = fs.watch(path.join(root, '.git'), { recursive: true }, this.schedule);
+      const watcher = fs.watch(target, { recursive }, this.schedule);
       // Deleting the repository raises an error that would otherwise be uncaught.
-      gitWatcher.on('error', () => gitWatcher.close());
-      this.disposables.push({ dispose: () => gitWatcher.close() });
+      watcher.on('error', () => watcher.close());
+      this.disposables.push({ dispose: () => watcher.close() });
     } catch {
       // .git can be a file (worktrees/submodules); the workspace watcher still catches refs there.
     }
