@@ -42,6 +42,9 @@ const SIGNATURE_LABELS: Record<string, string> = {
   E: 'missing key',
 };
 
+/** Pause after an arrow key before the commit's details load. */
+const KEYBOARD_DELAY = 150;
+
 interface SearchOptions {
   regex: boolean;
   matchCase: boolean;
@@ -398,7 +401,9 @@ export function LogView() {
           multi.setAnchor(nextSha);
         }
         virtualizer.scrollToIndex(nextIndex, { align: 'auto' });
-        if (nextSha !== selectedSha) void useGit.getState().selectCommit(nextSha);
+        if (nextSha !== selectedSha) {
+          void useGit.getState().selectCommit(nextSha, undefined, KEYBOARD_DELAY);
+        }
         return;
       }
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -424,7 +429,7 @@ export function LogView() {
         multi.clear();
         multi.setAnchor(targetSha);
         virtualizer.scrollToIndex(targetIndex, { align: 'auto' });
-        void useGit.getState().selectCommit(targetSha);
+        void useGit.getState().selectCommit(targetSha, undefined, KEYBOARD_DELAY);
       }
     };
     window.addEventListener('keydown', onKey);

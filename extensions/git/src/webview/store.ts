@@ -155,7 +155,8 @@ interface GitUiState {
   loadMore(): Promise<void>;
   setFilterDraft(draft: GitFilterDraft): void;
   setText(field: 'logSearch' | 'refSearch' | 'consoleInput', value: string): void;
-  selectCommit(sha: string, parent?: string): Promise<void>;
+  /** `delay` waits before loading the details, so holding an arrow key loads only the last commit. */
+  selectCommit(sha: string, parent?: string, delay?: number): Promise<void>;
   clearCommit(): void;
   loadContaining(sha: string): Promise<void>;
   loadSignature(sha: string): Promise<void>;
@@ -280,6 +281,7 @@ const LOG_PAGE = 300;
 
 /** Monotonic request ids so a slow response never overwrites a newer one. */
 let logRequestSeq = 0;
+let commitRequestSeq = 0;
 let changesRequestSeq = 0;
 let diffRequestSeq = 0;
 let consoleRequestSeq = 0;
@@ -530,8 +532,10 @@ export const useGit = create<GitUiState>((set, get) => ({
     await get().loadLog();
   },
 
-  async selectCommit(sha, parent) {
+  async selectCommit(sha, parent, delay = 0) {
     const parentKey = parent ?? null;
+    const requestId = ++commitRequestSeq;
+    const isCurrent = () => requestId === commitRequestSeq && get().selectedSha === sha;
     set({
       selectedSha: sha,
       selectedParent: parentKey,
@@ -541,6 +545,10 @@ export const useGit = create<GitUiState>((set, get) => ({
       previewDiff: null,
       previewError: null,
     });
+    if (delay > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      if (!isCurrent()) return;
+    }
     void get().loadContaining(sha);
     void get().loadSignature(sha);
     try {
@@ -548,11 +556,9 @@ export const useGit = create<GitUiState>((set, get) => ({
         sha,
         parent: parent ?? undefined,
       });
-      if (get().selectedSha === sha && get().selectedParent === parentKey) {
-        set({ commitFiles: files, commitFilesLoading: false });
-      }
+      if (isCurrent()) set({ commitFiles: files, commitFilesLoading: false });
     } catch (error) {
-      if (get().selectedSha !== sha || get().selectedParent !== parentKey) return;
+      if (!isCurrent()) return;
       set({ commitFilesLoading: false });
       get().toast('error', 'Could not load commit files.', errorDetail(error));
     }
