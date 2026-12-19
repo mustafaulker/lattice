@@ -890,7 +890,18 @@ export class GitService {
     if (!remote) return { ok: false, message: 'No remote is configured for this repository.' };
 
     const args = ['push'];
-    if (params.forceWithLease) args.push('--force-with-lease');
+    if (params.forceWithLease) {
+      const branch = params.branch ?? state.branch;
+      const tracking = `${remote}/${branch}`;
+      const seen = state.refs.find((ref) => ref.kind === 'remote' && ref.name === tracking)?.sha;
+      if (branch && seen && !(await this.hasSeenCommit(branch, seen))) {
+        return {
+          ok: false,
+          message: `“${tracking}” has commits that were never part of this branch. Pull or review them before you overwrite them.`,
+        };
+      }
+      args.push(branch && seen ? `--force-with-lease=refs/heads/${branch}:${seen}` : '--force-with-lease');
+    }
     if (params.tags) args.push('--follow-tags');
     if (params.allTags) args.push('--tags');
     if (params.allTags) {
@@ -908,6 +919,21 @@ export class GitService {
     const result = await this.run(args, { timeout: 180_000 });
     if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
     return { ok: true, message: result.stderr.trim() };
+  }
+
+  /**
+   * Whether the branch or its reflog contains `sha`. A fetch, also the automatic one, updates the
+   * remote-tracking branch that a plain `--force-with-lease` compares with, so the lease alone
+   * does not protect commits nobody here has looked at.
+   */
+  private async hasSeenCommit(branch: string, sha: string): Promise<boolean> {
+    const ref = `refs/heads/${branch}`;
+    const reflog = await this.run(['reflog', 'show', '--format=%H', ref, '--']);
+    const tips = new Set([ref, ...reflog.stdout.split('\n').filter(Boolean)]);
+    const missing = await this.run(['rev-list', '-n', '1', '--ignore-missing', '--stdin'], {
+      input: [sha, ...[...tips].map((tip) => `^${tip}`)].join('\n') + '\n',
+    });
+    return missing.code === 0 && missing.stdout.trim() === '';
   }
 
   async checkout(params: GitCheckoutParams): Promise<GitActionResult> {

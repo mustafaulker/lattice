@@ -253,6 +253,35 @@ describe('hunks and lines', () => {
   });
 });
 
+describe('force push', () => {
+  it('refuses to overwrite fetched commits that were never in the branch', async () => {
+    const remote = await tempFolder();
+    const { dir, service } = await repo({ 'a.txt': 'one\n' });
+    await service.run(['init', '-q', '--bare', '-b', 'main', remote]);
+    await service.run(['remote', 'add', 'origin', remote]);
+    await service.run(['push', '-qu', 'origin', 'main']);
+
+    await write(dir, { 'a.txt': 'two\n' });
+    await service.run(['commit', '-qa', '--amend', '-m', 'amended']);
+    expect((await service.push({ forceWithLease: true })).ok).toBe(true);
+
+    const other = await tempFolder();
+    const colleague = new GitService(other);
+    await colleague.run(['clone', '-q', remote, '.']);
+    const author = ['-c', 'user.name=Other', '-c', 'user.email=other@example.com'];
+    await colleague.run([...author, 'commit', '-q', '--allow-empty', '-m', 'their work']);
+    await colleague.run(['push', '-q']);
+
+    await service.run(['commit', '-q', '--amend', '-m', 'amended again']);
+    await service.fetch({ remote: 'origin' });
+    expect(await service.push({ forceWithLease: true })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('never part of this branch'),
+    });
+    expect(await subjects(new GitService(remote))).toEqual(['their work', 'amended']);
+  });
+});
+
 describe('rebase messages', () => {
   async function history(names: string[]) {
     const { dir, service } = await repo({ 'base.txt': 'base\n' });
