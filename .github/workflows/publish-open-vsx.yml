@@ -1,0 +1,59 @@
+name: Publish to Open VSX
+
+# Uploads the VSIX files of an existing GitHub release, so the registry serves the
+# same verified artifacts. Safe to rerun: versions already published are skipped.
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+    secrets:
+      OVSX_PAT:
+        required: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Released version to publish, without the leading v (for example 0.21.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release download "v$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir release \
+            --pattern "lattice-git-$VERSION.vsix" \
+            --pattern "lattice-db-$VERSION.vsix" \
+            --pattern SHA256SUMS
+          cd release
+          sha256sum -c --ignore-missing SHA256SUMS
+      - name: Publish to Open VSX
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ -z "$OVSX_PAT" ]; then
+            echo "::error::The OVSX_PAT secret is not set. Add it, then rerun this workflow for $VERSION."
+            exit 1
+          fi
+          for name in git db; do
+            npx --no-install ovsx publish "release/lattice-$name-$VERSION.vsix" --skip-duplicate
+          done

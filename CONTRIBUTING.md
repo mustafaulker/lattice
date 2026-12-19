@@ -88,6 +88,14 @@ gh workflow run release.yml -f bump=major
 
 The same flow runs on `main`, includes all commits since the last release (breaking entries marked `**Breaking:**` in `Changed`), bumps `major.0.0` and publishes the release. It requires at least one commit since the last tag.
 
+### Open VSX
+
+After the GitHub release is published, [`.github/workflows/publish-open-vsx.yml`](.github/workflows/publish-open-vsx.yml) uploads the same VSIX files to [Open VSX](https://open-vsx.org), the registry Cursor installs extensions from. It needs the `OVSX_PAT` Actions secret, an Open VSX access token that can publish to the `lattice` namespace. If it fails, fix the cause and rerun it for that version; versions already published are skipped:
+
+```bash
+gh workflow run publish-open-vsx.yml -f version=<version>
+```
+
 ### Release rules
 
 - Never create release tags or GitHub releases manually, and never edit a released changelog section or tag.

@@ -26,6 +26,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      skip: ${{ steps.prepare.outputs.skip }}
+      version: ${{ steps.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -138,3 +141,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.prepare.outputs.tag }}
         run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest --verify-tag
+
+  open-vsx:
+    needs: release
+    if: needs.release.outputs.skip != 'true'
+    uses: ./.github/workflows/publish-open-vsx.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+    secrets:
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
