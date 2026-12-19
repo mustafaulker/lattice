@@ -103,7 +103,7 @@ class FakeUri {
     return uri;
   }
   toString() {
-    return `file://${this.fsPath}`;
+    return `file://${this.fsPath}`.replaceAll('\\', '/');
   }
 }
 
