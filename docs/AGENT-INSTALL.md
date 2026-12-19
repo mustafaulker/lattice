@@ -6,15 +6,16 @@
    command -v code cursor codium windsurf
    ```
 
-2. Unpack `lattice-<version>.zip` from [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest) and install both files. Rerunning is safe.
+2. Install both extensions. Rerunning is safe.
 
    ```bash
-   unzip -q -o lattice-<version>.zip -d /tmp/lattice-install
-   "$CLI" --install-extension /tmp/lattice-install/lattice-<version>/lattice-git-<version>.vsix --force
-   "$CLI" --install-extension /tmp/lattice-install/lattice-<version>/lattice-db-<version>.vsix --force
+   "$CLI" --install-extension lattice.lattice-git
+   "$CLI" --install-extension lattice.lattice-db
    ```
 
-3. Check that `lattice.lattice-git` and `lattice.lattice-db` are listed with that version.
+   If the editor cannot find them, download both VSIX files from [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest), check them with `sha256sum -c --ignore-missing SHA256SUMS`, and pass their paths with `--force`.
+
+3. Check that `lattice.lattice-git` and `lattice.lattice-db` are listed.
 
    ```bash
    "$CLI" --list-extensions --show-versions | grep -i lattice
