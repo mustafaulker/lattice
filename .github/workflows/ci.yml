@@ -20,8 +20,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # The rules of main require these names.
         include:
-          - name: linux
+          - name: verify
             os: ubuntu-latest
           - name: windows
             os: windows-latest
