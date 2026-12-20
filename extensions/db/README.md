@@ -11,7 +11,7 @@ PostgreSQL, SQLite and Redis in one tool window.
 - **PostgreSQL:** schema diagram, value search and server activity.
 - **Redis:** key browser, editing by type, search across databases and a console.
 - **Connections:** groups, project profiles, encryption and read-only mode. Passwords stay in the system keychain.
-- **Import:** pgAdmin 4, JetBrains IDEs, Redis clients, files and [addresses](https://github.com/mustafaulker/lattice/blob/main/docs/INSTALL.md#import-connections).
+- **Import:** pgAdmin 4, JetBrains IDEs, Redis clients, files and addresses such as `postgres://user@host/database`.
 
 ## Usage
 
@@ -20,5 +20,6 @@ Run **Lattice Database: Open Database Tool Window** (`Ctrl+Alt+D`, `⌘⌥D` on 
 - Tables without a primary key are read-only.
 - SQLite needs VS Code 1.101 or newer.
 - SSH tunnels are not supported.
+- On Linux, saved passwords need a keyring such as GNOME Keyring or KWallet.
 
 [Changelog](https://github.com/mustafaulker/lattice/blob/main/extensions/db/CHANGELOG.md)

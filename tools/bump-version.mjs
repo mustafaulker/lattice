@@ -1,5 +1,4 @@
-// Bumps the shared version and rewrites the artifact names in the docs, so a
-// release never leaves stale lattice-0.x.y.vsix references behind.
+// Writes a new version into every manifest and the lockfile.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -24,15 +23,6 @@ for (const path of manifests) {
     process.exit(1);
   }
   writeFileSync(path, updated);
-}
-
-for (const path of ['README.md', 'docs/INSTALL.md', 'extensions/git/README.md', 'extensions/db/README.md']) {
-  const text = readFileSync(path, 'utf8');
-  const updated = text
-    .replace(/lattice-git-\d+\.\d+\.\d+\.vsix/g, `lattice-git-${next}.vsix`)
-    .replace(/lattice-db-\d+\.\d+\.\d+\.vsix/g, `lattice-db-${next}.vsix`)
-    .replace(/lattice-\d+\.\d+\.\d+\.zip/g, `lattice-${next}.zip`);
-  if (updated !== text) writeFileSync(path, updated);
 }
 
 const npmArgs = ['install', '--package-lock-only', '--ignore-scripts'];

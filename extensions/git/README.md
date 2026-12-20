@@ -16,6 +16,6 @@ Commit graph, staging, diffs, branches and history in one tool window.
 
 Run **Lattice Git: Open Git Tool Window** (`Ctrl+Alt+G`, `⌘⌥G` on macOS).
 
-Lattice runs your own `git`, so hooks, credentials and SSH work as they do in the terminal.
+Lattice runs your own `git` (2.23 or newer), so hooks, credentials and SSH work as they do in the terminal.
 
 [Changelog](https://github.com/mustafaulker/lattice/blob/main/extensions/git/CHANGELOG.md)

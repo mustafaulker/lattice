@@ -31,7 +31,6 @@
     "format": "prettier --write \"**/*.{ts,tsx,mts,cjs,mjs,css,html,json,md,yml}\" --ignore-path .gitignore",
     "format:check": "prettier --check \"**/*.{ts,tsx,mts,cjs,mjs,css,html,json,md,yml}\" --ignore-path .gitignore",
     "verify": "npm run typecheck && npm run lint && npm run test",
-    "release:zip": "bash tools/make-release.sh",
     "release:notes": "node tools/release-notes.mjs",
     "release:prepare": "node tools/prepare-release.mjs",
     "check:commit": "node tools/check-commit.mjs",

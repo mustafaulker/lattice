@@ -19,7 +19,7 @@ npm run test:integration  # needs Docker
 1. Branch from `main`, for example `feat/git-commit-search`.
 2. Add tests where a bug could lose data, hit the wrong target or break a release.
 3. Run `npm run format:check` and `npm run verify`. For hosts, webviews or build tooling, also run `npm run package` and `npm run smoke:host`.
-4. Open a pull request. `pr-title`, `linux`, `windows` and `macos` must pass on an up-to-date branch. Only squash merge is enabled.
+4. Open a pull request. `pr-title`, `verify` (Linux), `windows` and `macos` must pass on an up-to-date branch. Only squash merge is enabled.
 
 The title becomes the commit on `main`, decides the release and, for `feat`, `fix`, `perf` and `revert`, appears in the changelog. Use those types only for changes users notice, and write the title for them. Entries under `## [Unreleased]` replace it. It follows [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/): `type(scope): imperative summary`, at most 100 characters, no trailing period.
 

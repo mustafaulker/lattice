@@ -40,5 +40,5 @@ ${gitNotes}
 
 ${dbNotes}
 
-Install from the Extensions view, or see [INSTALL.md](https://github.com/mustafaulker/lattice/blob/v${version}/docs/INSTALL.md).
+Install from the Extensions view, or use the VSIX files below.
 `);

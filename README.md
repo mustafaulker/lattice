@@ -11,7 +11,7 @@ Git and database tool windows for VS Code.
 
 ## Install
 
-Search for **Lattice Git** or **Lattice Database** in the Extensions view. To install from a file, see [docs/INSTALL.md](docs/INSTALL.md).
+Search for **Lattice Git** or **Lattice Database** in the Extensions view. The VSIX files are on [GitHub Releases](https://github.com/mustafaulker/lattice/releases/latest).
 
 ## Development
 
