@@ -1,6 +1,7 @@
 node_modules/
 dist/
 coverage/
+*.tsbuildinfo
 *.vsix
 THIRD_PARTY_NOTICES.txt
 .DS_Store
