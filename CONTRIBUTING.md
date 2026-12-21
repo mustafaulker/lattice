@@ -14,6 +14,12 @@ npm run install:local     # build and install into VS Code
 npm run test:integration  # needs Docker
 ```
 
+To try a branch without installing it, open it in a separate window where it replaces the installed extension:
+
+```bash
+npm run build && code --extensionDevelopmentPath="$PWD/extensions/db"  # or extensions/git
+```
+
 ## Pull requests
 
 1. Branch from `main`, for example `feat/git-commit-search`.
