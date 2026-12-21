@@ -1,7 +1,7 @@
 {
   "name": "lattice-git",
   "displayName": "Lattice Git",
-  "description": "Commit graph, staging, diffs, branches, undo and insights in one tool window.",
+  "description": "Your repository in one tool window: commit graph, line staging, undo, branch compare and merge requests.",
   "icon": "media/icon.png",
   "version": "1.1.0",
   "publisher": "lattice",

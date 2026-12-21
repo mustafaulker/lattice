@@ -4,10 +4,10 @@
 
 Git and database tool windows for VS Code.
 
-| [Lattice Git](extensions/git/README.md)                   | [Lattice Database](extensions/db/README.md)                         |
-| --------------------------------------------------------- | ------------------------------------------------------------------- |
-| ![Commit graph](docs/images/git-log.png)                  | ![Table editor](docs/images/db-table.png)                           |
-| Commit graph, staging, diffs, branches, undo and insights | PostgreSQL, SQLite and Redis browsing, consoles, editing and charts |
+| [Lattice Git](extensions/git/README.md)             | [Lattice Database](extensions/db/README.md) |
+| --------------------------------------------------- | ------------------------------------------- |
+| ![Commit graph](docs/images/git-log.png)            | ![Table editor](docs/images/db-table.png)   |
+| History, staging, undo, branches and merge requests | Tables, SQL console, editing and charts     |
 
 ## Install
 

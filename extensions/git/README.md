@@ -1,6 +1,6 @@
 # Lattice Git
 
-Commit graph, staging, diffs, branches and history in one tool window.
+Read and shape your repository without leaving the editor, and take back what plain Git cannot undo.
 
 ![Commit graph](https://raw.githubusercontent.com/mustafaulker/lattice/main/docs/images/git-log.png)
 

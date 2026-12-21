@@ -1,7 +1,7 @@
 {
   "name": "lattice-db",
   "displayName": "Lattice Database",
-  "description": "PostgreSQL, SQLite and Redis in one tool window: tables, SQL console, inline editing, charts and key browser.",
+  "description": "Your databases in one tool window: browse tables, run queries, edit rows and chart the results.",
   "icon": "media/icon.png",
   "version": "1.1.0",
   "publisher": "lattice",

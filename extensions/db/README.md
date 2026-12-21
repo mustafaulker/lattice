@@ -1,6 +1,6 @@
 # Lattice Database
 
-PostgreSQL, SQLite and Redis in one tool window.
+Browse, query and edit your databases without leaving the editor. Works with PostgreSQL, SQLite and Redis.
 
 ![Table editor](https://raw.githubusercontent.com/mustafaulker/lattice/main/docs/images/db-table.png)
 
