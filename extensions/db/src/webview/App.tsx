@@ -253,7 +253,7 @@ export function App() {
       <GroupDialog />
       <ImportDialog />
       <ReviewDialog />
-      <ToastStack toasts={toasts} onDismiss={useDb.getState().dismissToast} />
+      <ToastStack toasts={toasts} onDismiss={useDb.getState().dismissToast} onCopy={useDb.getState().copy} />
     </div>
   );
 }

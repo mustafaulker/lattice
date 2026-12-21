@@ -1091,76 +1091,125 @@ textarea {
   background: var(--lat-hairline);
 }
 
+/* The padding leaves room for the cards' shadows, which the scrolling box would clip. */
 .lat-toasts {
   position: fixed;
-  right: 12px;
-  bottom: 12px;
+  right: 0;
+  bottom: 0;
   z-index: 200;
+  box-sizing: border-box;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 380px;
+  flex-direction: column-reverse;
+  gap: var(--lat-space-4);
+  width: min(408px, 100vw);
+  max-height: 100vh;
+  padding: var(--lat-space-8) var(--lat-space-5) var(--lat-space-5) var(--lat-space-8);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  pointer-events: none;
 }
 
+/* Cards stay above the status line, which they would otherwise hide. */
+.lat-app:has(.lat-statusline) .lat-toasts {
+  bottom: var(--lat-status);
+  max-height: calc(100vh - var(--lat-status));
+  padding-bottom: var(--lat-space-4);
+}
+
+/* One 20px line holds the icon, the first line of the message and the buttons. */
 .lat-toast {
+  --lat-toast-tone: var(--lat-accent);
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: var(--lat-space-4);
-  padding: var(--lat-space-4) var(--lat-space-5);
+  padding: 9px var(--lat-space-3) 9px var(--lat-space-5);
+  overflow: hidden;
   border: 1px solid var(--lat-hairline-strong);
-  border-left: 2px solid var(--lat-accent);
   border-radius: var(--lat-radius-lg);
   background: var(--lat-overlay);
   box-shadow: var(--lat-shadow-2);
   font-size: var(--lat-ui-size);
+  line-height: 20px;
+  pointer-events: auto;
+  flex: none;
   animation: lat-toast-in var(--lat-med) var(--lat-ease-out);
 }
 
-.lat-toast > .lat-icon {
-  flex: none;
+/* A straight tone bar: the card's corners clip it instead of bending a border. */
+.lat-toast::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--lat-toast-tone);
 }
 
-.lat-toast > div {
+.lat-toast.success {
+  --lat-toast-tone: var(--lat-green);
+}
+
+.lat-toast.error {
+  --lat-toast-tone: var(--lat-red);
+}
+
+.lat-toast.warning {
+  --lat-toast-tone: var(--lat-yellow);
+}
+
+.lat-toast-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+  color: var(--lat-toast-tone);
+}
+
+.lat-toast-body {
   flex: 1;
   min-width: 0;
 }
 
-.lat-toast .x {
-  flex: none;
-  margin-left: auto;
+.lat-toast-message {
+  overflow-wrap: anywhere;
 }
 
-.lat-toast.success {
-  border-left-color: var(--lat-green);
-}
-
-.lat-toast.error {
-  border-left-color: var(--lat-red);
-}
-
-.lat-toast.warning {
-  border-left-color: var(--lat-yellow);
-}
-
-.lat-toast.success > .lat-icon {
-  color: var(--lat-green);
-}
-
-.lat-toast.error > .lat-icon {
-  color: var(--lat-red);
-}
-
-.lat-toast.warning > .lat-icon {
-  color: var(--lat-yellow);
-}
-
-.lat-toast .detail {
-  margin-top: 2px;
+.lat-toast-detail {
+  max-height: 120px;
+  margin-top: var(--lat-space-1);
+  overflow: auto;
   color: var(--lat-fg-dim);
   font-family: var(--lat-mono);
   font-size: var(--lat-mono-meta);
-  line-height: 1.45;
-  overflow-wrap: anywhere;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  /* Command output wraps like a terminal, so a long path stays on its line. */
+  word-break: break-all;
+  tab-size: 2;
+}
+
+.lat-toast .lat-toast-action {
+  flex: none;
+  height: 24px;
+  margin-block: -2px;
+  padding: 0 var(--lat-space-4);
+}
+
+.lat-toast .lat-toast-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-block: -1px;
+  color: var(--lat-fg-faint);
+}
+
+.lat-toast .lat-toast-close + .lat-toast-close {
+  margin-left: calc(var(--lat-space-4) * -1);
+}
+
+.lat-toast .lat-toast-close:hover {
+  color: var(--lat-fg);
 }
 
 @keyframes lat-toast-in {

@@ -4,6 +4,10 @@ Notable changes to Lattice Database, following [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Fixed
+
+- Notifications no longer cover the status line; long errors scroll and can be copied.
+
 ## [1.1.0] - 2026-12-21
 
 ### Added

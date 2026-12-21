@@ -11,17 +11,36 @@ export interface ToastItem {
   action?: { label: string; run: () => void };
 }
 
-export function ToastStack({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss: (id: string) => void }) {
+export function ToastStack({
+  toasts,
+  onDismiss,
+  onCopy,
+}: {
+  toasts: ToastItem[];
+  onDismiss: (id: string) => void;
+  /** Offers to copy a card that carries details, such as Git's output. */
+  onCopy?: (text: string) => void;
+}) {
+  // Newest first in a reversed column: it sits at the bottom, and a stack taller than the
+  // window scrolls up to the older cards instead of pushing the newest out of sight.
   return (
     <div className="lat-toasts" role="status" aria-live="polite">
-      {toasts.map((toast) => (
-        <Toast key={toast.id} toast={toast} onDismiss={onDismiss} />
+      {[...toasts].reverse().map((toast) => (
+        <Toast key={toast.id} toast={toast} onDismiss={onDismiss} onCopy={onCopy} />
       ))}
     </div>
   );
 }
 
-function Toast({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: string) => void }) {
+function Toast({
+  toast,
+  onDismiss,
+  onCopy,
+}: {
+  toast: ToastItem;
+  onDismiss: (id: string) => void;
+  onCopy?: (text: string) => void;
+}) {
   useEffect(() => {
     if (toast.kind === 'error' || toast.timeout === 0) return;
     const timer = setTimeout(() => onDismiss(toast.id), toast.timeout ?? (toast.action ? 12_000 : 6000));
@@ -30,15 +49,17 @@ function Toast({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: string)
 
   return (
     <div className={`lat-toast ${toast.kind}`}>
-      <Icon name={toast.kind} size={15} style={{ marginTop: 1 }} />
-      <div style={{ minWidth: 0 }}>
-        <div>{toast.message}</div>
-        {toast.detail && <div className="detail">{toast.detail}</div>}
+      <span className="lat-toast-icon">
+        <Icon name={toast.kind} size={14} />
+      </span>
+      <div className="lat-toast-body">
+        <div className="lat-toast-message">{toast.message}</div>
+        {toast.detail && <div className="lat-toast-detail">{toast.detail}</div>}
       </div>
       {toast.action && (
         <button
           type="button"
-          className="lat-btn"
+          className="lat-btn secondary lat-toast-action"
           onClick={() => {
             onDismiss(toast.id);
             toast.action?.run();
@@ -47,11 +68,23 @@ function Toast({ toast, onDismiss }: { toast: ToastItem; onDismiss: (id: string)
           {toast.action.label}
         </button>
       )}
+      {toast.detail && onCopy && (
+        <button
+          type="button"
+          className="lat-iconbtn lat-toast-close"
+          onClick={() => onCopy(`${toast.message}\n\n${toast.detail}`)}
+          aria-label="Copy the message and details"
+          title="Copy the message and details"
+        >
+          <Icon name="copy" size={11} />
+        </button>
+      )}
       <button
         type="button"
-        className="lat-iconbtn x"
+        className="lat-iconbtn lat-toast-close"
         onClick={() => onDismiss(toast.id)}
         aria-label="Dismiss"
+        title="Dismiss"
       >
         <Icon name="close" size={11} />
       </button>
