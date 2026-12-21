@@ -46,7 +46,7 @@ export const tableSlice: Slice<Keys> = (set, get) => {
    * Reads the rows and resolves to false after a failure. Pending changes are dropped together with
    * the rows they belong to, or not at all.
    */
-  const load = async (id: string, dropChanges = false): Promise<boolean> => {
+  const load = async (id: string, dropChanges = false, fresh = false): Promise<boolean> => {
     const tab = findTab(get, id, 'table');
     if (!tab) return false;
     const isNewest = loads.start(id);
@@ -65,6 +65,7 @@ export const tableSlice: Slice<Keys> = (set, get) => {
         offset: tab.offset,
         filters: tab.filters,
         orderBy: tab.orderBy,
+        fresh: fresh || undefined,
       });
       if (!isLatest()) return true;
       patchTab(set, id, 'table', (current) => {
@@ -123,8 +124,8 @@ export const tableSlice: Slice<Keys> = (set, get) => {
       if (!tab || tab.saving) return;
       lookups.clear();
       // A restored tab brings its changes along and has no rows yet, so nothing is dropped.
-      if (tab.data) return get().changeTable(id, {});
-      await load(id);
+      if (tab.data && !(await mayDiscard(id))) return;
+      await load(id, Boolean(tab.data), true);
     },
 
     async changeTable(id, change) {

@@ -223,6 +223,7 @@ export class PgService implements SqlService {
   }
 
   async catalog(): Promise<DbCatalog> {
+    this.metaCache.clear();
     // One connection, so a role with a low connection limit can load the catalog too.
     const client = await this.pool.connect();
     const read = async () => [
@@ -376,6 +377,15 @@ export class PgService implements SqlService {
   }
 
   async execute(params: ExecuteParams): Promise<QueryResponse> {
+    try {
+      return await this.executeStatements(params);
+    } finally {
+      // Any statement may have altered a table, so its columns are read again.
+      this.metaCache.clear();
+    }
+  }
+
+  private async executeStatements(params: ExecuteParams): Promise<QueryResponse> {
     const statements = splitSqlStatements(params.sql).map((statement) => statement.text);
     if (statements.length === 0) throw new Error(MESSAGES.noStatement);
     const { readOnly } = this.profile;
@@ -885,7 +895,8 @@ export class PgService implements SqlService {
   }
 
   async tableData(params: TableDataParams): Promise<TableDataResult> {
-    const meta = await this.tableMetaCached(params.schema, params.table);
+    // Paging, sorting and filtering keep the columns; a reload reads them again.
+    const meta = await this.tableMetaCached(params.schema, params.table, params.fresh ? 0 : Infinity);
     const limit = Math.max(1, Math.min(params.limit ?? 200, 5000));
     const offset = Math.max(0, params.offset ?? 0);
     const columns = new Set(meta.columns.map((column) => column.name));
@@ -1254,16 +1265,19 @@ export class PgService implements SqlService {
     if (onEnd) client.removeListener('end', onEnd);
   }
 
-  /** Table metadata is stable for a moment; a page turn should not re-read it. */
+  /**
+   * Table metadata, kept until a reload, a catalog refresh or a console statement.
+   * Rows reuse it; edits accept it only when it is a few seconds old.
+   */
   private readonly metaCache = new Map<
     string,
     { at: number; value: Promise<Awaited<ReturnType<PgService['tableMeta']>>> }
   >();
 
-  private tableMetaCached(schema: string, table: string) {
+  private tableMetaCached(schema: string, table: string, maxAge = 5_000) {
     const key = `${schema}.${table}`;
     const hit = this.metaCache.get(key);
-    if (hit && Date.now() - hit.at < 5_000) return hit.value;
+    if (hit && Date.now() - hit.at < maxAge) return hit.value;
     const value = this.tableMeta(schema, table);
     this.metaCache.set(key, { at: Date.now(), value });
     // A failed read must not be cached, or every retry replays the same error.

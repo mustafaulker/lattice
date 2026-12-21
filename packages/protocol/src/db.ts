@@ -418,6 +418,8 @@ export interface TableDataParams {
   connectionId: string;
   schema: string;
   table: string;
+  /** Read the table's columns again; set by an explicit reload. */
+  fresh?: boolean;
   limit?: number;
   offset?: number;
   orderBy?: { column: string; direction: 'asc' | 'desc' }[];

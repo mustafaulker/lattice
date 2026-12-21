@@ -305,7 +305,10 @@ export const redisSlice: Slice<Keys> = (set, get) => {
 
     setRedisType(id, typeFilter) {
       patchTab(set, id, 'redis', { typeFilter });
-      scheduleScan(id);
+      // A click is final, unlike typing, so the scan starts at once.
+      clearTimeout(timers.get(id));
+      timers.delete(id);
+      void get().redisLoad(id, true);
     },
 
     setRedisDraft(id, text) {

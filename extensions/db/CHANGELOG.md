@@ -7,6 +7,7 @@ Notable changes to Lattice Database, following [Keep a Changelog](https://keepac
 ### Changed
 
 - Server activity stops refreshing while the window is hidden, and foreign key suggestions and the review's SQL are not read again each time.
+- Paging, sorting and filtering a table reuse its columns until you reload it, and a key type filter applies at once.
 
 ### Fixed
 
