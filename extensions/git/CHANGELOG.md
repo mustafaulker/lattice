@@ -18,6 +18,7 @@ Notable changes to Lattice Git, following [Keep a Changelog](https://keepachange
 ### Fixed
 
 - Notifications no longer cover the status line; long errors scroll and can be copied.
+- A favorite branch's star no longer sits in a frame.
 
 ## [1.1.0] - 2026-12-21
 

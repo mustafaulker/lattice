@@ -670,6 +670,12 @@ textarea {
   color: var(--lat-fg-faint);
 }
 
+/* A long name shortens the text, never the chevron or the icon, so rows stay aligned. */
+.lat-tree-row .chev,
+.lat-tree-row > .lat-icon {
+  flex: none;
+}
+
 .lat-tree-row .label {
   overflow: hidden;
   text-overflow: ellipsis;

@@ -2420,7 +2420,9 @@
   opacity: 1;
 }
 
-.git-ref-star.on {
+.git-ref-row .git-ref-star.on {
+  border-color: transparent;
+  background: transparent;
   color: var(--lat-amber);
 }
 
