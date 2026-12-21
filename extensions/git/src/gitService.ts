@@ -629,10 +629,7 @@ export class GitService {
     } else if (params.scope === 'staged') {
       args = ['diff', '--cached', ...PATCH_FORMAT, '--unified=3', '--', ...paths];
     } else if (params.scope === 'compare') {
-      const base = assertRef(params.base ?? '');
-      args = params.workingTree
-        ? ['diff', ...PATCH_FORMAT, '--unified=3', '-M', base, '--', ...paths]
-        : ['diff', ...PATCH_FORMAT, '--unified=3', '-M', base, assertRef(params.head ?? ''), '--', ...paths];
+      args = ['diff', ...PATCH_FORMAT, '--unified=3', '-M', ...compareRange(params), '--', ...paths];
     } else {
       if (!params.sha) throw new GitError('A commit SHA is required.', '', 'git diff');
       const { revision, base } = await this.commitDiffBase(params.sha, params.parent);
@@ -949,6 +946,31 @@ export class GitService {
     if (options.background && result.code === 129) result = await run([]);
     if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
     return { ok: true, message: result.stderr.trim() };
+  }
+
+  /** Fetches the given refspecs from one remote, without tags; FETCH_HEAD then names the last one. */
+  async fetchRefs(remote: string, refspecs: string[]): Promise<GitActionResult> {
+    const args = ['fetch', '--no-tags', assertRef(remote), ...refspecs.map(assertRef)];
+    const result = await this.run(args, { timeout: 180_000 });
+    if (result.code !== 0) return failure(result, `git ${args.join(' ')}`);
+    return { ok: true };
+  }
+
+  /** Subjects of the commits that this repository has, keyed by SHA. */
+  async subjects(shas: string[]): Promise<Map<string, string>> {
+    const known = [...new Set(shas)].filter((sha) => SHA_PATTERN.test(sha));
+    if (known.length === 0) return new Map();
+    const result = await this.run(
+      ['log', '--no-walk=unsorted', '--ignore-missing', '--stdin', '--format=%H%x00%s'],
+      { input: `${known.join('\n')}\n`, quiet: true },
+    );
+    if (result.code !== 0) return new Map();
+    return new Map(
+      result.stdout
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => line.split('\0') as [string, string]),
+    );
   }
 
   async pull(params: GitPullParams): Promise<GitActionResult> {
@@ -1702,7 +1724,7 @@ export class GitService {
     const base = assertRef(params.base);
     const workingTree = Boolean(params.workingTree);
     const head = workingTree ? undefined : assertRef(params.head ?? '');
-    const range = workingTree ? [base] : [base, head!];
+    const range = compareRange(params);
     const [nameStatus, numstat] = await Promise.all([
       this.run(['diff', '--name-status', '-z', '-M', ...range, '--']),
       this.run(['diff', '--numstat', '-z', '-M', ...range, '--']),
@@ -1841,6 +1863,17 @@ export class GitService {
 export function assertSha(value: string): string {
   if (!SHA_PATTERN.test(value)) throw new GitError('Invalid revision.', '', 'git');
   return value;
+}
+
+/**
+ * The `git diff` revisions of a comparison. `-R` puts the working tree on the left; a merge
+ * base shows only what the right side changed since the two split, as a merge request does.
+ */
+function compareRange(params: Partial<GitCompareParams>): string[] {
+  const base = assertRef(params.base ?? '');
+  if (params.workingTree) return params.reverse ? ['-R', base] : [base];
+  const head = assertRef(params.head ?? '');
+  return params.mergeBase ? [`${base}...${head}`] : [base, head];
 }
 
 function assertRef(value: string): string {

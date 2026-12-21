@@ -3,6 +3,7 @@ import {
   formatAutoFetchInterval,
   type GitAutoFetchMode,
   type GitAutoFetchTags,
+  type GitRepoState,
 } from '@lattice/protocol';
 import { Button, Icon, IconButton, type MenuEntry } from '@lattice/ui/core';
 import { useMenu } from './rowList';
@@ -13,6 +14,18 @@ const INTERVAL_PRESETS = [60, 180, 300, 600, 900, 1800];
 
 function truncate(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
+}
+
+/** The branch that others are compared with: `main` and the like, or the upstream of one of them. */
+function mainlineOf(repo: GitRepoState): string {
+  const names = new Set(repo.refs.map((ref) => ref.name));
+  const candidates = ['main', 'master', 'develop', 'trunk'].flatMap((name) => [name, `origin/${name}`]);
+  return (
+    candidates.find((name) => names.has(name) && name !== repo.branch) ??
+    repo.upstream ??
+    repo.branch ??
+    'HEAD'
+  );
 }
 
 export function Header() {
@@ -52,6 +65,11 @@ export function Header() {
       icon: 'edit',
       disabled: !repo.branch,
       onSelect: () => repo.branch && void useGit.getState().renameBranch(repo.branch),
+    },
+    {
+      label: 'Compare Branches',
+      icon: 'columns',
+      onSelect: () => useGit.getState().openCompare({ base: mainlineOf(repo), head: repo.branch ?? 'HEAD' }),
     },
     { separator: true },
     {

@@ -4,6 +4,15 @@ Notable changes to Lattice Git, following [Keep a Changelog](https://keepachange
 
 ## [Unreleased]
 
+### Added
+
+- Merge requests and pipelines from GitHub and GitLab, with check out and compare.
+- Compare any two branches, swap the sides or show only the changes since they split.
+
+### Fixed
+
+- Notifications no longer cover the status line; long errors scroll and can be copied.
+
 ## [1.1.0] - 2026-12-21
 
 ### Changed

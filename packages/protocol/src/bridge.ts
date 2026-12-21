@@ -161,4 +161,10 @@ export const GIT_METHODS = {
   resolveTheme: 'git/resolveTheme',
   updateConfig: 'git/updateConfig',
   openSettings: 'git/openSettings',
+  openUrl: 'git/openUrl',
+  hosting: 'git/hosting',
+  hostingSignIn: 'git/hostingSignIn',
+  hostingSignOut: 'git/hostingSignOut',
+  reviewCheckout: 'git/reviewCheckout',
+  reviewFetch: 'git/reviewFetch',
 } as const;

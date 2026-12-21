@@ -26,7 +26,12 @@ import type {
   GitStatusEntry,
   GitWorktree,
 } from '@lattice/protocol';
-import { GIT_METHODS, normalizeAutoFetchConfig, normalizeUiConfig } from '@lattice/protocol';
+import {
+  GIT_METHODS,
+  normalizeAutoFetchConfig,
+  normalizeHostingConfig,
+  normalizeUiConfig,
+} from '@lattice/protocol';
 import { bridge, errorDetail, type ToastItem } from '@lattice/ui/core';
 import { carrySelection, sameDiff } from './diffSelection';
 import { remainingMessage, restoreDraft, typedMessage } from './draft';
@@ -54,16 +59,18 @@ export type GitTab =
   | { id: string; kind: 'history'; title: string; closable: true; path: string }
   | { id: 'reflog'; kind: 'reflog'; title: string; closable: true }
   | { id: 'insights'; kind: 'insights'; title: string; closable: true }
-  | {
-      id: string;
-      kind: 'compare';
-      title: string;
-      closable: true;
-      base: string;
-      head?: string;
-      workingTree?: boolean;
-    }
-  | { id: 'console'; kind: 'console'; title: string; closable: true };
+  | ({ id: string; kind: 'compare'; title: string; closable: true } & CompareParams)
+  | { id: 'console'; kind: 'console'; title: string; closable: true }
+  | { id: 'hosting'; kind: 'hosting'; title: string; closable: true };
+
+/** What a comparison shows; the left side is `base` unless `reverse` puts the working tree there. */
+export interface CompareParams {
+  base: string;
+  head?: string;
+  workingTree?: boolean;
+  reverse?: boolean;
+  mergeBase?: boolean;
+}
 
 export interface ChangesSelection {
   entry: GitStatusEntry;
@@ -185,7 +192,12 @@ interface GitUiState {
   loadInsights(): Promise<void>;
   /** Shows the commits of one person in the log. */
   showAuthor(email: string): Promise<void>;
-  openCompare(params: { base: string; head?: string; workingTree?: boolean }): void;
+  openCompare(params: CompareParams): void;
+  /** Shows other sides in the open comparison, keeping its place in the tab strip. */
+  updateCompare(id: string, params: CompareParams): void;
+  /** Merge requests and pipelines of the repository's GitHub or GitLab remote. */
+  openHosting(): void;
+  setTabTitle(id: string, title: string): void;
   openConsole(): Promise<void>;
   loadConsole(): Promise<void>;
   runConsole(command: string): Promise<void>;
@@ -315,6 +327,7 @@ function normalizeConfig(input: Partial<GitConfig> | undefined): GitConfig {
     confirmDestructive: input?.confirmDestructive ?? true,
     runHooks: input?.runHooks ?? true,
     autoFetch: normalizeAutoFetchConfig(input?.autoFetch),
+    hosting: normalizeHostingConfig(input?.hosting),
     ui: normalizeUiConfig(input?.ui),
   };
 }
@@ -716,19 +729,32 @@ export const useGit = create<GitUiState>((set, get) => ({
   },
 
   openCompare(params) {
-    const id = `compare:${params.base}:${params.workingTree ? 'WORKTREE' : (params.head ?? '')}`;
-    const title = params.workingTree
-      ? `${params.base} ↔ working tree`
-      : `${params.base} ↔ ${params.head ?? ''}`;
-    ensureTab(set, get, {
-      id,
-      kind: 'compare',
-      title: `Compare ${title}`,
-      closable: true,
-      base: params.base,
-      head: params.head,
-      workingTree: params.workingTree,
+    ensureTab(set, get, compareTab(params));
+  },
+
+  updateCompare(id, params) {
+    const next = compareTab(params);
+    const { tabs, activeTab } = get();
+    if (next.id === id) return;
+    // The same comparison is already open: go there instead of showing it twice.
+    if (tabs.some((tab) => tab.id === next.id)) {
+      set({ tabs: tabs.filter((tab) => tab.id !== id), activeTab: next.id });
+      return;
+    }
+    set({
+      tabs: tabs.map((tab) => (tab.id === id ? next : tab)),
+      activeTab: activeTab === id ? next.id : activeTab,
     });
+  },
+
+  openHosting() {
+    ensureTab(set, get, { id: 'hosting', kind: 'hosting', title: 'Merge Requests', closable: true });
+  },
+
+  setTabTitle(id, title) {
+    if (get().tabs.some((tab) => tab.id === id && tab.title !== title)) {
+      set((state) => ({ tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, title } : tab)) }));
+    }
   },
 
   async openConsole() {
@@ -1570,6 +1596,24 @@ export function entryInScope(entry: GitStatusEntry, scope: 'worktree' | 'staged'
   // A conflict has entries in the index, but nothing of it is staged.
   if (entry.conflicted) return scope === 'worktree';
   return scope === 'staged' ? entry.index !== '.' : entry.worktree !== '.' || entry.status === 'untracked';
+}
+
+/** The tab of a comparison; its id follows what it shows, so opening it twice finds the first. */
+function compareTab(params: CompareParams): GitTab {
+  const workingTree = Boolean(params.workingTree);
+  const reverse = workingTree && Boolean(params.reverse);
+  const mergeBase = !workingTree && Boolean(params.mergeBase);
+  const right = workingTree ? 'working tree' : (params.head ?? 'HEAD');
+  const [left, shown] = reverse ? [right, params.base] : [params.base, right];
+  return {
+    id: `compare:${left}:${shown}${mergeBase ? ':since' : ''}`,
+    kind: 'compare',
+    title: `Compare ${left} ${mergeBase ? '…' : '↔'} ${shown}`,
+    closable: true,
+    base: params.base,
+    ...(workingTree ? { workingTree, ...(reverse ? { reverse } : {}) } : { head: params.head ?? 'HEAD' }),
+    ...(mergeBase ? { mergeBase } : {}),
+  };
 }
 
 /**

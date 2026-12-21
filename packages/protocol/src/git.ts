@@ -164,7 +164,128 @@ export interface GitConfig {
   confirmDestructive: boolean;
   runHooks: boolean;
   autoFetch: GitAutoFetchConfig;
+  hosting: GitHostingConfig;
   ui: UiConfig;
+}
+
+/** How the merge request and pipeline lists load. */
+export interface GitHostingConfig {
+  /** Seconds between refreshes while a pipeline runs; 0 refreshes only on request. */
+  refreshInterval: number;
+  /** Merge requests and pipelines to load, the most recent first. */
+  limit: number;
+  /** Merge requests shown first: all open ones, or the user's own and those waiting for them. */
+  reviewFilter: 'all' | 'mine';
+  /** Pipelines shown first: of every branch, or of the current one. */
+  pipelineBranch: 'all' | 'current';
+}
+
+export const DEFAULT_HOSTING_CONFIG: GitHostingConfig = {
+  refreshInterval: 15,
+  limit: 30,
+  reviewFilter: 'all',
+  pipelineBranch: 'all',
+};
+
+export function normalizeHostingConfig(input?: Partial<GitHostingConfig> | null): GitHostingConfig {
+  const interval = Number(input?.refreshInterval);
+  const limit = Number(input?.limit);
+  return {
+    refreshInterval: Number.isFinite(interval)
+      ? Math.max(0, Math.min(3600, Math.round(interval)))
+      : DEFAULT_HOSTING_CONFIG.refreshInterval,
+    limit: Number.isFinite(limit)
+      ? Math.max(5, Math.min(100, Math.round(limit)))
+      : DEFAULT_HOSTING_CONFIG.limit,
+    reviewFilter: input?.reviewFilter === 'mine' ? 'mine' : 'all',
+    pipelineBranch: input?.pipelineBranch === 'current' ? 'current' : 'all',
+  };
+}
+
+export type GitHostingKind = 'github' | 'gitlab';
+
+/** A remote whose server Lattice can read merge requests and pipelines from. */
+export interface GitHostingProject {
+  remote: string;
+  kind: GitHostingKind;
+  /** Web host, with the port when it is not the default one. */
+  host: string;
+  /** `owner/repo`, or `group/subgroup/project` on GitLab. */
+  path: string;
+  webUrl: string;
+  /** Where to create a token; absent where the editor signs in, as for github.com. */
+  tokenUrl?: string;
+}
+
+export interface GitMergeRequest {
+  number: number;
+  title: string;
+  url: string;
+  author: string;
+  sourceBranch: string;
+  targetBranch: string;
+  /** The source branch lives in another repository. */
+  fork: boolean;
+  draft: boolean;
+  /** Seconds since the epoch. */
+  updated: number;
+  labels: string[];
+  /** Written by, assigned to or waiting for a review from the signed-in user. */
+  mine: boolean;
+}
+
+export type GitPipelineStatus =
+  'running' | 'pending' | 'success' | 'failed' | 'canceled' | 'skipped' | 'manual';
+
+export interface GitPipeline {
+  id: number;
+  url: string;
+  status: GitPipelineStatus;
+  /** Branch or tag. */
+  ref: string;
+  sha: string;
+  /** Workflow or pipeline name, or the commit's subject. */
+  title: string;
+  /** What started it: push, merge_request_event, schedule… */
+  source: string;
+  user?: string;
+  /** Seconds since the epoch. */
+  created: number;
+}
+
+export interface GitHostingParams {
+  /** Remote to read; the current branch's remote or `origin` when absent. */
+  remote?: string;
+  list: 'reviews' | 'pipelines';
+  /** Pipelines of this branch only. */
+  branch?: string;
+}
+
+export interface GitHostingResult {
+  /** Every remote on a server Lattice can read. */
+  projects: GitHostingProject[];
+  project: GitHostingProject | null;
+  /** `signin`: the server needs a token or a sign-in first. */
+  state: 'ok' | 'signin' | 'none';
+  /** The signed-in user. */
+  user?: string;
+  reviews?: GitMergeRequest[];
+  pipelines?: GitPipeline[];
+}
+
+/** A merge request to check out or compare. */
+export interface GitReviewParams {
+  remote: string;
+  number: number;
+  sourceBranch: string;
+  targetBranch: string;
+  fork: boolean;
+}
+
+export interface GitReviewFetchResult extends GitActionResult {
+  /** The revisions to compare once fetched: the target branch and the merge request's head. */
+  base?: string;
+  head?: string;
 }
 
 export type GitOpenViewPayload =
@@ -289,6 +410,10 @@ export interface GitFileDiffParams {
   base?: string;
   head?: string;
   workingTree?: boolean;
+  /** Compare scope: the working tree on the left, `base` on the right. */
+  reverse?: boolean;
+  /** Compare scope: only what `head` changed since it split from `base` (`base...head`). */
+  mergeBase?: boolean;
 }
 
 export interface GitHunkSelection {
@@ -519,6 +644,10 @@ export interface GitCompareParams {
   base: string;
   head?: string;
   workingTree?: boolean;
+  /** The working tree on the left, `base` on the right. */
+  reverse?: boolean;
+  /** Only what `head` changed since it split from `base` (`base...head`), as a merge request shows it. */
+  mergeBase?: boolean;
 }
 
 export interface GitCompareResult {

@@ -35,6 +35,7 @@ import { ReflogView } from './ReflogView';
 import { CompareView } from './CompareView';
 import { RebaseDialog } from './RebaseDialog';
 import { ConsoleView } from './ConsoleView';
+import { HostingView } from './HostingView';
 import './git.css';
 
 /** Icon shown on the tab strip for each tab kind. */
@@ -48,6 +49,7 @@ const TAB_ICONS: Record<GitTab['kind'], IconName> = {
   insights: 'chart',
   compare: 'columns',
   console: 'terminal',
+  hosting: 'git-pull-request',
 };
 
 export function App() {
@@ -156,7 +158,11 @@ export function App() {
             </button>
           }
         />
-        <ToastStack toasts={toasts} onDismiss={useGit.getState().dismissToast} />
+        <ToastStack
+          toasts={toasts}
+          onDismiss={useGit.getState().dismissToast}
+          onCopy={useGit.getState().copy}
+        />
       </div>
     );
   }
@@ -211,11 +217,16 @@ export function App() {
           {activeTab.kind === 'insights' && <InsightsView />}
           {activeTab.kind === 'compare' && <CompareView tab={activeTab} />}
           {activeTab.kind === 'console' && <ConsoleView />}
+          {activeTab.kind === 'hosting' && <HostingView />}
         </div>
         <StatusLine />
       </div>
       {rebasePlan && <RebaseDialog plan={rebasePlan} />}
-      <ToastStack toasts={toasts} onDismiss={useGit.getState().dismissToast} />
+      <ToastStack
+        toasts={toasts}
+        onDismiss={useGit.getState().dismissToast}
+        onCopy={useGit.getState().copy}
+      />
     </div>
   );
 }

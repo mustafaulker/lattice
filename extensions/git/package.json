@@ -178,6 +178,58 @@
           "default": true,
           "description": "Run Git hooks when committing."
         },
+        "lattice.git.hosting.refreshInterval": {
+          "type": "number",
+          "default": 15,
+          "minimum": 0,
+          "maximum": 3600,
+          "description": "Seconds between refreshes of the pipeline list while a pipeline runs or waits. 0 refreshes only on request."
+        },
+        "lattice.git.hosting.limit": {
+          "type": "number",
+          "default": 30,
+          "minimum": 5,
+          "maximum": 100,
+          "description": "Merge requests and pipelines to load, the most recent first."
+        },
+        "lattice.git.hosting.reviewFilter": {
+          "type": "string",
+          "enum": [
+            "all",
+            "mine"
+          ],
+          "enumDescriptions": [
+            "Every open merge request.",
+            "Yours, assigned to you or waiting for your review."
+          ],
+          "default": "all",
+          "description": "Merge requests shown first."
+        },
+        "lattice.git.hosting.pipelineBranch": {
+          "type": "string",
+          "enum": [
+            "all",
+            "current"
+          ],
+          "enumDescriptions": [
+            "Every branch.",
+            "The current branch."
+          ],
+          "default": "all",
+          "description": "Pipelines shown first."
+        },
+        "lattice.git.hosting.servers": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "gitlab",
+              "github"
+            ]
+          },
+          "markdownDescription": "Self-hosted servers by host name, for example `{ \"git.example.com\": \"gitlab\" }`. Other hosts are read as GitLab unless their name contains `github`."
+        },
         "lattice.git.ui.density": {
           "type": "string",
           "enum": [
