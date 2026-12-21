@@ -1,4 +1,4 @@
-import type { RpcEvent, RpcResponse, ToHost } from '@lattice/protocol';
+import { PANEL_VISIBLE_EVENT, type RpcEvent, type RpcResponse, type ToHost } from '@lattice/protocol';
 
 interface VsCodeApi {
   postMessage(message: unknown): void;
@@ -31,6 +31,7 @@ export class Bridge {
   private pending = new Map<number, Pending>();
   private listeners = new Set<(event: RpcEvent) => void>();
   private readySent = false;
+  private shown = true;
 
   constructor() {
     window.addEventListener('message', (event: MessageEvent<unknown>) => {
@@ -39,6 +40,11 @@ export class Bridge {
       if (message.kind === 'response') this.handleResponse(message as RpcResponse);
       else if (message.kind === 'event') this.emit(message as RpcEvent);
     });
+  }
+
+  /** Whether the editor shows the panel; polling skips its turn while it does not. */
+  get visible(): boolean {
+    return this.shown;
   }
 
   private handleResponse(message: RpcResponse): void {
@@ -56,6 +62,7 @@ export class Bridge {
   }
 
   private emit(event: RpcEvent): void {
+    if (event.event === PANEL_VISIBLE_EVENT) this.shown = event.payload !== false;
     for (const listener of this.listeners) listener(event);
   }
 

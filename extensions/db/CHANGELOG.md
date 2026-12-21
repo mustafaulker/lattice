@@ -4,6 +4,10 @@ Notable changes to Lattice Database, following [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Changed
+
+- Server activity stops refreshing while the window is hidden, and foreign key suggestions and the review's SQL are not read again each time.
+
 ### Fixed
 
 - Notifications no longer cover the status line; long errors scroll and can be copied.

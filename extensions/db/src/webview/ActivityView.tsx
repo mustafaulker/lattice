@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DbActivitySession } from '@lattice/protocol';
 import {
+  bridge,
   Checkbox,
   ContextMenu,
   EmptyState,
@@ -33,7 +34,7 @@ export function ActivityView({ tab }: { tab: ActivityTab }) {
   useEffect(() => {
     if (!tab.autoRefresh) return;
     const timer = setInterval(() => {
-      if (!document.hidden) void useDb.getState().loadActivity(tab.id);
+      if (bridge.visible) void useDb.getState().loadActivity(tab.id);
     }, REFRESH_MS);
     return () => clearInterval(timer);
   }, [tab.autoRefresh, tab.id]);

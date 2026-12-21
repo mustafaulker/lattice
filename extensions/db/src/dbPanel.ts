@@ -34,6 +34,7 @@ import {
   DB_METHODS,
   insertStatements,
   normalizeUiConfig,
+  PANEL_VISIBLE_EVENT,
   plural,
 } from '@lattice/protocol';
 import { ConnectionStore } from './connectionStore';
@@ -91,6 +92,9 @@ export class DbPanel {
       if (DbPanel.current === this) DbPanel.current = undefined;
       void this.manager.closeSessions();
     });
+    this.panel.onDidChangeViewState(({ webviewPanel }) =>
+      this.postEvent(PANEL_VISIBLE_EVENT, webviewPanel.visible),
+    );
     this.panel.webview.onDidReceiveMessage((message: ToHost) => void this.onMessage(message));
   }
 

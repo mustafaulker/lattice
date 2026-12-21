@@ -137,20 +137,31 @@ function Value({ text, className }: { text: string | null; className: string }) 
 }
 
 /** The statements with their values in place, as the database will see them. */
+/** The statements last built; switching between Values and SQL shows them again without asking. */
+let built: { key: string; sql: string } | null = null;
+
 function Statements({ tab }: { tab: TableTab }) {
-  const [sql, setSql] = useState<string | null>(null);
+  // The changes alone decide the statements; the tab also changes while it saves.
+  const key = JSON.stringify(editRequest(tab));
+  const [sql, setSql] = useState<string | null>(built?.key === key ? built.sql : null);
   useEffect(() => {
+    if (built?.key === key) {
+      setSql(built.sql);
+      return;
+    }
     let current = true;
     bridge
-      .request<EditPreview>(DB_METHODS.previewEdits, editRequest(tab))
-      .then(({ statements }) =>
-        statements.map((item) => `${inlineParameters(item.sql, item.params)};`).join('\n\n'),
-      )
+      .request<EditPreview>(DB_METHODS.previewEdits, JSON.parse(key))
+      .then(({ statements }) => {
+        const text = statements.map((item) => `${inlineParameters(item.sql, item.params)};`).join('\n\n');
+        built = { key, sql: text };
+        return text;
+      })
       .catch((error: unknown) => `-- ${errorDetail(error)}`)
       .then((text) => current && setSql(text));
     return () => {
       current = false;
     };
-  }, [tab]);
+  }, [key]);
   return sql === null ? <Loading label="Building the statements…" /> : <pre className="db-sql">{sql}</pre>;
 }

@@ -25,6 +25,12 @@ export interface RpcEvent {
 export type ToWebview = RpcResponse | RpcEvent;
 export type ToHost = RpcRequest | { kind: 'ready' };
 
+/**
+ * Sent by a host when the editor shows or hides its panel. A hidden webview is only
+ * hidden by CSS, so its document keeps reporting itself visible.
+ */
+export const PANEL_VISIBLE_EVENT = 'lattice/visible';
+
 export const DB_METHODS = {
   init: 'db/init',
   listConnections: 'db/listConnections',
