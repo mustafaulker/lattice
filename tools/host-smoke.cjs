@@ -151,6 +151,10 @@ function fakeWebviewPanel(id, title, column, options) {
       },
     },
     reveal() {},
+    visible: true,
+    onDidChangeViewState() {
+      return { dispose() {} };
+    },
     onDidDispose(callback) {
       disposeHandler = callback;
       return { dispose() {} };
