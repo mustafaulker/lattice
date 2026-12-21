@@ -1,3 +1,4 @@
+import { Socket } from 'node:net';
 import { Client, Pool, type ClientConfig, type FieldDef, type QueryResult as PgQueryResult } from 'pg';
 import Cursor from 'pg-cursor';
 import type {
@@ -114,6 +115,8 @@ interface Session {
   holds?: 'transaction' | 'settings';
   /** Set when the connection dropped with something on it; the next run reports it. */
   lost?: Session['holds'];
+  /** The socket of the connection while it opens, so a cancel can end it. */
+  opening?: Socket;
 }
 
 interface OpenResult {
@@ -149,6 +152,8 @@ export class PgService implements SqlService {
   private readonly sessions = new Map<string, Session>();
   private readonly deadClients = new WeakSet<Client>();
   private readonly typeNames = new Map(OID_NAMES);
+  /** Every open socket of the pool and the consoles, so `abort` can end them. */
+  private readonly sockets = new Set<Socket>();
 
   constructor(
     readonly profile: ConnectionProfile,
@@ -168,6 +173,8 @@ export class PgService implements SqlService {
       password: this.password || undefined,
       ssl: this.ssl,
       connectionTimeoutMillis: profile.connectTimeoutMs ?? 10_000,
+      // The socket pg would create itself, kept in sight.
+      stream: () => this.socket(),
       application_name: 'Lattice',
       ...(profile.readOnly ? { options: '-c default_transaction_read_only=on' } : {}),
     };
@@ -178,6 +185,13 @@ export class PgService implements SqlService {
     pool.on('error', () => undefined);
     pool.on('connect', (client) => this.watch(client));
     return pool;
+  }
+
+  private socket(): Socket {
+    const socket = new Socket();
+    this.sockets.add(socket);
+    socket.once('close', () => this.sockets.delete(socket));
+    return socket;
   }
 
   private watch(client: Client): void {
@@ -448,7 +462,8 @@ export class PgService implements SqlService {
   /** The connection of a console, opened on its first run. */
   private async sessionClient(session: Session): Promise<Client> {
     if (session.client && !this.deadClients.has(session.client)) return session.client;
-    const client = new Client(this.clientConfig());
+    const socket = this.socket();
+    const client = new Client({ ...this.clientConfig(), stream: () => socket });
     this.watch(client);
     client.once('end', () => {
       if (session.client !== client) return;
@@ -457,9 +472,16 @@ export class PgService implements SqlService {
       if (!session.busy) session.lost = session.holds;
       session.holds = undefined;
     });
-    await client.connect();
-    const pid = await client.query('select pg_backend_pid() as pid');
-    session.pid = Number(pid.rows[0]?.pid ?? 0);
+    session.opening = socket;
+    try {
+      await client.connect();
+      const pid = await client.query('select pg_backend_pid() as pid');
+      session.pid = Number(pid.rows[0]?.pid ?? 0);
+    } catch (error) {
+      throw session.cancelled ? new Error(MESSAGES.cancelled) : error;
+    } finally {
+      session.opening = undefined;
+    }
     session.client = client;
     return client;
   }
@@ -548,6 +570,8 @@ export class PgService implements SqlService {
   private async cancelRun(session: Session): Promise<boolean> {
     if (!session.busy) return false;
     session.cancelled = true;
+    // A console still connecting has run nothing, so its connection is dropped.
+    session.opening?.destroy();
     if (!session.client || !session.pid) return true;
     const client = new Client(this.clientConfig());
     client.on('error', () => undefined);
@@ -1043,6 +1067,10 @@ export class PgService implements SqlService {
       ...indexes.rows.map((index) => `${index.def};`),
     ].join('\n');
     return { sql, generated: true };
+  }
+
+  abort(): void {
+    for (const socket of this.sockets) socket.destroy();
   }
 
   async dispose(): Promise<void> {

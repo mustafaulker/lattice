@@ -99,6 +99,9 @@ export const consoleSlice: Slice<Keys> = (set, get) => {
     },
 
     async cancelConsole(id) {
+      const tab = findTab(get, id, 'console');
+      // Still connecting: nothing has run yet, so the attempt itself stops.
+      if (tab && !get().states[tab.connectionId]?.connected) return get().cancelConnect(tab.connectionId);
       try {
         await bridge.request(DB_METHODS.cancel, session(id));
       } catch (error) {

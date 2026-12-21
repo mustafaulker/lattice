@@ -28,6 +28,7 @@ type Keys =
   | 'selectConnection'
   | 'connect'
   | 'reconnect'
+  | 'cancelConnect'
   | 'disconnect'
   | 'deleteConnection'
   | 'setConnectionScope'
@@ -191,6 +192,17 @@ export const connectionSlice: Slice<Keys> = (set, get) => {
       if (!(await mayEnd(id, `Reconnect to “${name}”?`, 'Reconnect'))) return;
       forget(id);
       if (await open(id, true)) get().toast('success', `Reconnected to ${name}.`);
+    },
+
+    async cancelConnect(id) {
+      if (get().states[id]?.connected) return;
+      forget(id);
+      try {
+        // The extension drops the attempt and closes what it has opened so far.
+        await bridge.request(DB_METHODS.disconnect, { id });
+      } catch (error) {
+        get().toast('error', 'Could not cancel connecting.', errorDetail(error));
+      }
     },
 
     async disconnect(id) {

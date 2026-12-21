@@ -154,6 +154,20 @@
   white-space: nowrap;
 }
 
+/* While connecting, a cancel button stands beside the spinner. */
+.db-conn-connecting {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.db-conn-connecting .lat-iconbtn {
+  width: 18px;
+  height: 18px;
+}
+
 .db-conn-dot {
   width: 6px;
   height: 6px;

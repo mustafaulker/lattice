@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setMaxListeners } from 'node:events';
 import { isIP } from 'node:net';
 import { WatchError, createClient, type RedisClientType } from '@redis/client';
 import type {
@@ -62,12 +63,17 @@ export class RedisService implements DbService {
   private readonly clients = new Map<number, Promise<RedisClientType>>();
   private console?: ConsoleClient;
   private disposed = false;
+  /** Ends every socket at once; see `abort`. */
+  private readonly stop = new AbortController();
   private readonly writeFlags = new Map<string, boolean>();
 
   constructor(
     readonly profile: ConnectionProfile,
     private readonly password?: string,
-  ) {}
+  ) {
+    // Every open socket listens to it: the databases, the console and parallel scans.
+    setMaxListeners(0, this.stop.signal);
+  }
 
   get defaultDatabase(): number {
     return this.profile.redisDatabase ?? 0;
@@ -80,13 +86,16 @@ export class RedisService implements DbService {
         port: this.profile.port,
         connectTimeout: this.profile.connectTimeoutMs ?? 10_000,
         ...tlsOptions(this.profile),
+        signal: this.stop.signal,
         // node-redis retries the first connect forever by default, which left
         // the window spinning on an unreachable server. A throwaway client gives
         // up immediately; the window's own client retries briefly, then errors.
         reconnectStrategy: ephemeral
           ? (false as const)
           : (retries: number) =>
-              retries > 5 ? new Error('Redis connection failed') : Math.min(retries * 250, 1200),
+              this.stop.signal.aborted || retries > 5
+                ? new Error('Redis connection failed')
+                : Math.min(retries * 250, 1200),
       },
       username: this.profile.user || undefined,
       password: this.password || undefined,
@@ -589,6 +598,11 @@ export class RedisService implements DbService {
 
   private requireWritable(): void {
     if (this.profile.readOnly) throw new Error('This connection is read-only.');
+  }
+
+  abort(): void {
+    this.disposed = true;
+    this.stop.abort();
   }
 
   async dispose(): Promise<void> {

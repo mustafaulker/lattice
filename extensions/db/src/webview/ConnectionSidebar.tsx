@@ -143,14 +143,20 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
       x: event.clientX,
       y: event.clientY,
       entries: [
-        {
-          label: connected ? 'Reconnect' : 'Connect',
-          icon: 'play',
-          onSelect: () => {
-            const store = useDb.getState();
-            void (connected ? store.reconnect(profileItem.id) : store.selectConnection(profileItem.id));
-          },
-        },
+        loadingId === profileItem.id
+          ? {
+              label: 'Cancel Connecting',
+              icon: 'close',
+              onSelect: () => void useDb.getState().cancelConnect(profileItem.id),
+            }
+          : {
+              label: connected ? 'Reconnect' : 'Connect',
+              icon: 'play',
+              onSelect: () => {
+                const store = useDb.getState();
+                void (connected ? store.reconnect(profileItem.id) : store.selectConnection(profileItem.id));
+              },
+            },
         {
           label: 'Edit Connection…',
           icon: 'edit',
@@ -394,7 +400,19 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
         />
         <span className="name">{item.name}</span>
         {loadingId === item.id ? (
-          <span className="lat-spinner small" />
+          <span className="db-conn-connecting">
+            <span className="lat-spinner small" />
+            <IconButton
+              icon="close"
+              label={`Cancel connecting to ${item.name}`}
+              size={11}
+              onClick={(event) => {
+                event.stopPropagation();
+                void useDb.getState().cancelConnect(item.id);
+              }}
+              onKeyDown={(event) => event.stopPropagation()}
+            />
+          </span>
         ) : (
           <span className="sub">{item.kind === 'redis' ? `:${item.port}` : (item.database ?? '')}</span>
         )}

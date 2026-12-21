@@ -28,6 +28,11 @@ export interface DbService {
   version(): Promise<string>;
   /** Must end within a few seconds, also when the server does not answer. */
   dispose(): Promise<void>;
+  /**
+   * Drops every connection at once, without waiting for the server. Only for an attempt cancelled
+   * while it opens, when nothing has run on it yet; `dispose` still follows.
+   */
+  abort(): void;
 }
 
 /**

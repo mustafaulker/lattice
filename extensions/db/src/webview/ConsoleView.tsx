@@ -26,6 +26,7 @@ const RUN_KEYS = formatShortcut('Mod+Enter');
 const EXPLAIN_KEYS = formatShortcut('Mod+Shift+Enter');
 
 export function ConsoleView({ tab }: { tab: ConsoleTab }) {
+  const connecting = useDb((state) => state.loadingId === tab.connectionId);
   const catalog = useCatalog(tab.connectionId);
   const dialect = dialectOf(useDb.getState, tab.connectionId);
   const editorRef = useRef<CodeEditorHandle>(null);
@@ -173,7 +174,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
         </div>
         <IconButton
           icon="stop"
-          label="Cancel query"
+          label={connecting ? 'Cancel connecting' : 'Cancel query'}
           disabled={!tab.running}
           onClick={() => void useDb.getState().cancelConsole(tab.id)}
         />
@@ -224,7 +225,7 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
         <span className="grow" />
         {tab.running && (
           <span className="db-running">
-            <span className="lat-spinner small" /> Running…
+            <span className="lat-spinner small" /> {connecting ? 'Connecting…' : 'Running…'}
           </span>
         )}
         <span className="db-editor-hint">

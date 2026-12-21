@@ -197,8 +197,7 @@ export class DbPanel {
       }
       case DB_METHODS.connect: {
         const { id, reconnect } = p as unknown as ConnectParams;
-        if (reconnect) await this.manager.disconnect(id);
-        const state = await this.manager.connect(id);
+        const state = await this.manager.connect(id, reconnect);
         const profile = this.store.get(state.id);
         const family = profile && DB_KINDS[profile.kind].family;
         return {

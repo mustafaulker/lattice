@@ -474,6 +474,11 @@ export class SqliteService implements SqlService {
     return open;
   }
 
+  abort(): void {
+    this.disposed = true;
+    this.shared?.kill();
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
     await Promise.all([this.closeSessions(), this.shared?.close()]);

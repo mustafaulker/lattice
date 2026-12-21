@@ -547,6 +547,12 @@
   margin-left: calc(var(--lat-space-4) * -1);
 }
 
+.db-import-more .lat-search {
+  min-width: 0;
+  flex: 1;
+  margin: 0 var(--lat-space-4);
+}
+
 .db-import-paste {
   display: flex;
   flex-direction: column;
@@ -591,9 +597,17 @@
   background: var(--lat-bg-hover);
 }
 
-.db-import-row.exists {
+/* Saved here already: tinted, so it stands apart from what can still be imported. */
+.db-import-row.exists,
+.db-import-row.exists:hover {
+  background: var(--lat-add-bg);
   color: var(--lat-fg-faint);
   cursor: default;
+}
+
+.db-import-row.exists > .lat-icon:first-child,
+.db-import-row.exists .badge {
+  color: var(--lat-green);
 }
 
 .db-import-row .name {

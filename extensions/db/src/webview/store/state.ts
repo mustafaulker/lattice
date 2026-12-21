@@ -46,9 +46,11 @@ export interface DbUiState {
   refreshConnections(): Promise<void>;
   /** Shows a connection and its last tab, and connects first if needed. */
   selectConnection(id: string): Promise<void>;
-  /** Connects unless it is connected already; resolves to false after a failure. */
+  /** Connects unless it is connected already; resolves to false after a failure or a cancel. */
   connect(id: string): Promise<boolean>;
   reconnect(id: string): Promise<void>;
+  /** Stops the attempt to connect; does nothing once connected. */
+  cancelConnect(id: string): Promise<void>;
   disconnect(id: string): Promise<void>;
   deleteConnection(id: string): Promise<void>;
   setConnectionScope(id: string, scope: ConnectionScope): Promise<void>;

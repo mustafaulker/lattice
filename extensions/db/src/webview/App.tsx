@@ -167,6 +167,13 @@ export function App() {
             {loadingId && (
               <span className="db-loading">
                 <span className="lat-spinner small" /> Connecting…
+                <button
+                  type="button"
+                  className="lat-link"
+                  onClick={() => void useDb.getState().cancelConnect(loadingId)}
+                >
+                  Cancel
+                </button>
               </span>
             )}
             <span className="db-toolbar-meta">
