@@ -20,6 +20,8 @@ To try a branch without installing it, open it in a separate window where it rep
 npm run build && code --extensionDevelopmentPath="$PWD/extensions/db"  # or extensions/git
 ```
 
+In Cursor, use `cursor` instead of `code`, and `npm run install:local -- cursor`.
+
 ## Pull requests
 
 1. Branch from `main`, for example `feat/git-commit-search`.
