@@ -204,6 +204,7 @@ interface GitUiState {
   openBlame(path: string): Promise<void>;
   openHistory(path: string): Promise<void>;
   openReflog(): Promise<void>;
+  loadReflog(): Promise<void>;
   openInsights(): void;
   loadInsights(): Promise<void>;
   /** Shows the commits of one person in the log. */
@@ -328,6 +329,20 @@ let diffRequestSeq = 0;
 let consoleRequestSeq = 0;
 let historyGeneration = 0;
 
+/**
+ * What each single-slot view (blame, file history, diff, the Changes diff,
+ * insights, reflog) last read, and the generation it was read at. Showing it
+ * again with nothing changed since sends no request; when something may have
+ * changed it reloads behind what is on screen.
+ */
+const slotReads = new Map<string, { key: string; generation: number }>();
+
+function slotRead(slot: string, key: string, generation: number): 'fresh' | 'stale' | 'other' {
+  const read = slotReads.get(slot);
+  if (read?.key !== key) return 'other';
+  return read.generation === generation ? 'fresh' : 'stale';
+}
+
 /** Oldest cards drop off once the stack is this long. */
 const MAX_TOASTS = 4;
 
@@ -423,6 +438,7 @@ export const useGit = create<GitUiState>((set, get) => ({
     const opened = !initialized || repo?.root !== payload.state?.root;
     if (opened) {
       historyGeneration += 1;
+      slotReads.clear();
       unusedAnswers.clear();
     }
     set({
@@ -717,14 +733,16 @@ export const useGit = create<GitUiState>((set, get) => ({
       activeTab: tab.id,
       tabs: state.tabs.some((item) => item.id === tab.id) ? state.tabs : [...state.tabs, tab],
     }));
-    void get().loadInsights();
+    if (slotRead('insights', 'insights', historyGeneration) !== 'fresh') void get().loadInsights();
   },
 
   async loadInsights() {
     if (get().insightsLoading) return;
+    const generation = historyGeneration;
     set({ insightsLoading: true });
     try {
       set({ insights: await bridge.request<GitInsights>(GIT_METHODS.insights) });
+      slotReads.set('insights', { key: 'insights', generation });
     } catch (error) {
       get().toast('error', 'Could not read the history.', errorDetail(error));
     } finally {
@@ -739,10 +757,16 @@ export const useGit = create<GitUiState>((set, get) => ({
 
   async openReflog() {
     ensureTab(set, get, { id: 'reflog', kind: 'reflog', title: 'Reflog', closable: true });
+    if (slotRead('reflog', 'reflog', historyGeneration) !== 'fresh') await get().loadReflog();
+  },
+
+  async loadReflog() {
+    const generation = historyGeneration;
     set({ reflogLoading: true });
     try {
       const entries = await bridge.request<GitReflogEntry[]>(GIT_METHODS.reflog, { limit: 200 });
       set({ reflog: entries, reflogLoading: false });
+      slotReads.set('reflog', { key: 'reflog', generation });
     } catch (error) {
       set({ reflogLoading: false });
       get().toast('error', 'Could not read the reflog.', errorDetail(error));
@@ -916,6 +940,7 @@ export const useGit = create<GitUiState>((set, get) => ({
 
   async refreshAll() {
     // Branches and HEAD move under the cache, so start a refresh from scratch.
+    historyGeneration += 1;
     set({ containing: {} });
     try {
       const state = await bridge.request<GitRepoState>(GIT_METHODS.state);
@@ -1695,9 +1720,13 @@ function ensureTab(
 async function loadChangesDiff(
   get: () => GitUiState,
   set: (partial: Partial<GitUiState>) => void,
+  onlyIfChanged = false,
 ): Promise<void> {
   const selection = get().changesSelection;
   if (!selection) return;
+  const key = `${selection.scope}:${selection.entry.path}`;
+  const generation = get().revision;
+  if (onlyIfChanged && slotRead('changes', key, generation) === 'fresh') return;
   const requestId = ++changesRequestSeq;
   try {
     const diff = await bridge.request<FileDiff | null>(GIT_METHODS.fileDiff, {
@@ -1706,6 +1735,7 @@ async function loadChangesDiff(
       scope: selection.scope,
     });
     if (requestId !== changesRequestSeq) return;
+    slotReads.set('changes', { key, generation });
     const { changesDiff, changesLoading, changesSelectedHunks, lineSelection } = get();
     if (!changesLoading && sameDiff(changesDiff, diff)) return;
     const picked = carrySelection(changesDiff, diff, { hunks: changesSelectedHunks, lines: lineSelection });
@@ -1742,8 +1772,15 @@ async function loadDiffForTab(
 ): Promise<void> {
   const tab = get().tabs.find((item) => item.id === id);
   if (!tab || tab.kind !== 'diff') return;
+  // A commit's diff never changes; the others follow the working tree.
+  const generation = tab.scope === 'commit' ? 0 : get().revision;
+  const read = slotRead('diff', id, generation);
+  if (read === 'fresh' && !reload) return;
   const requestId = ++diffRequestSeq;
-  if (!reload) set({ diffLoading: true, diffError: null });
+  if (read === 'other' && !reload) {
+    slotReads.delete('diff');
+    set({ diffLoading: true, diffError: null });
+  }
   const isCurrent = () => requestId === diffRequestSeq && get().activeTab === id;
   try {
     const diff = await bridge.request<FileDiff | null>(GIT_METHODS.fileDiff, {
@@ -1756,7 +1793,9 @@ async function loadDiffForTab(
       head: tab.head,
       workingTree: tab.workingTree,
     });
-    if (!isCurrent() || (!get().diffLoading && sameDiff(get().diff, diff))) return;
+    if (!isCurrent()) return;
+    slotReads.set('diff', { key: id, generation });
+    if (!get().diffLoading && sameDiff(get().diff, diff)) return;
     set({
       diff,
       diffLoading: false,
@@ -1778,13 +1817,17 @@ function loadTabData(get: () => GitUiState, set: (partial: Partial<GitUiState>) 
   const tab = get().tabs.find((item) => item.id === id);
   if (!tab) return;
   if (tab.kind === 'changes') {
-    void loadChangesDiff(get, set);
+    void loadChangesDiff(get, set, true);
   } else if (tab.kind === 'diff') {
     void loadDiffForTab(get, set, id);
   } else if (tab.kind === 'blame') {
     void loadBlameForTab(get, set, tab);
   } else if (tab.kind === 'history') {
     void loadHistoryForTab(get, set, tab);
+  } else if (tab.kind === 'insights') {
+    if (slotRead('insights', 'insights', historyGeneration) === 'stale') void get().loadInsights();
+  } else if (tab.kind === 'reflog') {
+    if (slotRead('reflog', 'reflog', historyGeneration) === 'stale') void get().loadReflog();
   } else if (tab.kind === 'console') {
     void get().loadConsole();
   }
@@ -1795,13 +1838,23 @@ async function loadBlameForTab(
   set: (partial: Partial<GitUiState>) => void,
   tab: Extract<GitTab, { kind: 'blame' }>,
 ): Promise<void> {
+  // Uncommitted lines are blamed too, so any change to the working tree counts.
+  const generation = get().revision;
+  const read = slotRead('blame', tab.id, generation);
+  if (read === 'fresh') return;
   // Clear the previous file's data so its rows never appear under this tab's header.
-  set({ blame: null, blameLoading: true });
+  if (read === 'other') {
+    slotReads.delete('blame');
+    set({ blame: null, blameLoading: true });
+  }
   try {
     const blame = await bridge.request<GitBlameResult>(GIT_METHODS.blame, { path: tab.path });
-    if (get().activeTab === tab.id) set({ blame, blameLoading: false });
+    if (get().activeTab !== tab.id) return;
+    set({ blame, blameLoading: false });
+    slotReads.set('blame', { key: tab.id, generation });
   } catch (error) {
     if (get().activeTab !== tab.id) return;
+    slotReads.delete('blame');
     set({ blame: null, blameLoading: false });
     get().toast('error', 'Could not load blame.', errorDetail(error));
   }
@@ -1812,14 +1865,23 @@ async function loadHistoryForTab(
   set: (partial: Partial<GitUiState>) => void,
   tab: Extract<GitTab, { kind: 'history' }>,
 ): Promise<void> {
-  set({ history: null, historyLoading: true });
+  const generation = historyGeneration;
+  const read = slotRead('history', tab.id, generation);
+  if (read === 'fresh') return;
+  if (read === 'other') {
+    slotReads.delete('history');
+    set({ history: null, historyLoading: true });
+  }
   try {
     const result = await bridge.request<{ entries: GitFileHistoryEntry[] }>(GIT_METHODS.fileHistory, {
       path: tab.path,
     });
-    if (get().activeTab === tab.id) set({ history: result.entries, historyLoading: false });
+    if (get().activeTab !== tab.id) return;
+    set({ history: result.entries, historyLoading: false });
+    slotReads.set('history', { key: tab.id, generation });
   } catch (error) {
     if (get().activeTab !== tab.id) return;
+    slotReads.delete('history');
     set({ history: null, historyLoading: false });
     get().toast('error', 'Could not load file history.', errorDetail(error));
   }

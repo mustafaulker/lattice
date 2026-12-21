@@ -32,6 +32,8 @@ export function CompareView({ tab }: { tab: CompareTab }) {
   const list = useRowList();
   const compareSeq = useRef(0);
   const diffSeq = useRef(0);
+  /** The comparison on screen; its tab shown again keeps it, moved sides reload it below. */
+  const readKey = useRef<string | null>(null);
 
   const selectFile = useCallback(
     async (file: GitCommitFile, reload = false) => {
@@ -67,6 +69,9 @@ export function CompareView({ tab }: { tab: CompareTab }) {
   );
 
   useEffect(() => {
+    const key = JSON.stringify([base, head, workingTree, reverse, mergeBase]);
+    if (readKey.current === key) return;
+    // A newer run drops the answers still on their way; hiding the tab does not.
     const requestId = ++compareSeq.current;
     diffSeq.current += 1;
     setLoading(true);
@@ -79,6 +84,7 @@ export function CompareView({ tab }: { tab: CompareTab }) {
       .request<GitCompareResult>(GIT_METHODS.compare, { base, head, workingTree, reverse, mergeBase })
       .then((value) => {
         if (requestId !== compareSeq.current) return;
+        readKey.current = key;
         setResult(value);
         setLoading(false);
         if (value.files.length > 0) void selectFile(value.files[0]!);
@@ -88,10 +94,6 @@ export function CompareView({ tab }: { tab: CompareTab }) {
         setError(errorDetail(reason) ?? String(reason));
         setLoading(false);
       });
-    return () => {
-      compareSeq.current += 1;
-      diffSeq.current += 1;
-    };
   }, [base, head, workingTree, reverse, mergeBase, selectFile]);
 
   const [left, right] = sides(tab);

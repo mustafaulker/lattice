@@ -57,7 +57,7 @@ export function ReflogView() {
           type="button"
           className="lat-btn"
           title="Reload the reflog"
-          onClick={() => void useGit.getState().openReflog()}
+          onClick={() => void useGit.getState().loadReflog()}
         >
           <Icon name="refresh" size={12} /> Refresh
         </button>

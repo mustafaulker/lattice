@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { Activity, useEffect, type ReactNode } from 'react';
 import type {
   EditorTheme,
   GitAutoFetchStatus,
@@ -216,11 +216,17 @@ export function App() {
           {activeTab.kind === 'history' && <HistoryView />}
           {activeTab.kind === 'reflog' && <ReflogView />}
           {activeTab.kind === 'insights' && <InsightsView />}
-          {activeTab.kind === 'compare' && <CompareView tab={activeTab} />}
           {activeTab.kind === 'console' && <ConsoleView />}
-          {(activeTab.kind === 'reviews' || activeTab.kind === 'pipelines') && (
-            <HostingView key={activeTab.kind} section={activeTab.kind} />
-          )}
+          {tabs.map((tab) => {
+            const view = keptView(tab);
+            return (
+              view && (
+                <Activity key={tab.id} mode={tab.id === activeTab.id ? 'visible' : 'hidden'}>
+                  {view}
+                </Activity>
+              )
+            );
+          })}
         </div>
         <StatusLine />
       </div>
@@ -232,6 +238,16 @@ export function App() {
       />
     </div>
   );
+}
+
+/**
+ * Views that keep what they read in their own state stay mounted while their tab
+ * is open: hidden, they hold on to it, and going back shows it without reading it again.
+ */
+function keptView(tab: GitTab): ReactNode {
+  if (tab.kind === 'compare') return <CompareView tab={tab} />;
+  if (tab.kind === 'reviews' || tab.kind === 'pipelines') return <HostingView section={tab.kind} />;
+  return null;
 }
 
 function StatusLine() {

@@ -9,6 +9,10 @@ Notable changes to Lattice Git, following [Keep a Changelog](https://keepachange
 - Merge requests and pipelines from GitHub and GitLab: the changes of any merge request, the jobs of a pipeline by stage, and check out.
 - Compare any two branches, swap the sides or show only the changes since they split.
 
+### Changed
+
+- Going back to a tab shows what it read before and reads it again only when the repository has changed; merge requests and pipelines are read again after a minute.
+
 ### Fixed
 
 - Notifications no longer cover the status line; long errors scroll and can be copied.
