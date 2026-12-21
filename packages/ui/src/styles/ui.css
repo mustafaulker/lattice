@@ -1372,6 +1372,12 @@ textarea {
   z-index: 6;
 }
 
+/* Rows are placed with transforms, so each is a layer of its own: the edited one goes
+   above the rest, or the rows below would paint over an editor taller than its row. */
+.lat-grid-row:has(.cell.editing) {
+  z-index: 1;
+}
+
 /* Tab icons carry the accent only on the active tab. */
 .lat-tab .lat-icon {
   color: var(--lat-fg-faint);

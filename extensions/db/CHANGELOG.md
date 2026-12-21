@@ -12,6 +12,7 @@ Notable changes to Lattice Database, following [Keep a Changelog](https://keepac
 ### Fixed
 
 - Notifications no longer cover the status line; long errors scroll and can be copied.
+- The rows below no longer show through a cell editor taller than its row.
 
 ## [1.1.0] - 2026-12-21
 
