@@ -205,6 +205,23 @@
           "default": "all",
           "description": "Merge requests shown first."
         },
+        "lattice.git.hosting.reviewState": {
+          "type": "string",
+          "enum": [
+            "open",
+            "merged",
+            "closed",
+            "all"
+          ],
+          "enumDescriptions": [
+            "Open.",
+            "Merged.",
+            "Closed without a merge.",
+            "Every state."
+          ],
+          "default": "open",
+          "description": "Merge requests shown first, by state."
+        },
         "lattice.git.hosting.pipelineBranch": {
           "type": "string",
           "enum": [

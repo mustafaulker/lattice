@@ -7,6 +7,7 @@ import type {
   GitPipelineStatus,
   GitReviewFetchResult,
   GitReviewParams,
+  GitReviewState,
 } from '@lattice/protocol';
 import { GIT_METHODS } from '@lattice/protocol';
 import {
@@ -33,6 +34,13 @@ function nouns(project: GitHostingProject | null) {
     : { reviews: 'Merge Requests', review: 'merge request', pipelines: 'Pipelines', mark: '!' };
 }
 
+const REVIEW_STATES: Array<[GitReviewState | 'all', string]> = [
+  ['open', 'Open'],
+  ['merged', 'Merged'],
+  ['closed', 'Closed'],
+  ['all', 'All'],
+];
+
 const STATUS: Record<GitPipelineStatus, { icon: IconName | null; label: string }> = {
   running: { icon: null, label: 'Running' },
   pending: { icon: 'clock', label: 'Waiting' },
@@ -50,6 +58,7 @@ export function HostingView() {
   const [section, setSection] = useState<Section>('reviews');
   const [remote, setRemote] = useState<string | undefined>();
   const [onlyMine, setOnlyMine] = useState(settings.reviewFilter === 'mine');
+  const [reviewState, setReviewState] = useState<GitReviewState | 'all'>(settings.reviewState);
   const [currentBranch, setCurrentBranch] = useState(settings.pipelineBranch === 'current');
   const [result, setResult] = useState<GitHostingResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -67,6 +76,7 @@ export function HostingView() {
         const value = await bridge.request<GitHostingResult>(GIT_METHODS.hosting, {
           remote,
           list: section,
+          state: section === 'reviews' ? reviewState : undefined,
           branch: pipelineBranch,
         });
         if (requestId !== requestSeq.current) return;
@@ -79,7 +89,7 @@ export function HostingView() {
         if (requestId === requestSeq.current) setLoading(false);
       }
     },
-    [remote, section, pipelineBranch],
+    [remote, section, reviewState, pipelineBranch],
   );
 
   useEffect(() => {
@@ -202,7 +212,7 @@ export function HostingView() {
       shownReviews.length === 0 ? (
         <EmptyState
           icon="git-pull-request"
-          title={onlyMine ? `No open ${words.review}s of yours` : `No open ${words.review}s`}
+          title={`No ${reviewState === 'all' ? '' : `${reviewState} `}${words.review}s${onlyMine ? ' of yours' : ''}`}
         />
       ) : (
         <div className="git-hosting-list" {...list}>
@@ -213,7 +223,7 @@ export function HostingView() {
               review={review}
               project={project}
               mark={words.mark}
-              current={!review.fork && review.sourceBranch === branch}
+              current={review.state === 'open' && !review.fork && review.sourceBranch === branch}
               onMenu={openMenu}
             />
           ))}
@@ -254,6 +264,21 @@ export function HostingView() {
             <Icon name="play" size={11} /> {words.pipelines}
           </button>
         </div>
+        {section === 'reviews' && (
+          <div className="lat-segmented" role="group" aria-label="State">
+            {REVIEW_STATES.map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className={reviewState === value ? 'on' : ''}
+                aria-pressed={reviewState === value}
+                onClick={() => setReviewState(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         {section === 'reviews' ? (
           <div className="lat-segmented" role="group" aria-label="Whose">
             <button type="button" className={onlyMine ? '' : 'on'} onClick={() => setOnlyMine(false)}>
@@ -356,15 +381,21 @@ function ReviewRow({
     targetBranch: review.targetBranch,
     fork: review.fork,
   };
+  // A merged or closed one usually lost its branch; the server's page still shows it.
+  const open = review.state === 'open';
   const entries: MenuEntry[] = [
     { label: 'Open in Browser', icon: 'external', onSelect: () => openUrl(review.url) },
-    { label: 'Show Changes', icon: 'columns', onSelect: () => void showChanges(params) },
-    {
-      label: 'Check Out',
-      icon: 'git-branch',
-      disabled: current,
-      onSelect: () => void checkOut(params, project),
-    },
+    ...(open
+      ? ([
+          { label: 'Show Changes', icon: 'columns', onSelect: () => void showChanges(params) },
+          {
+            label: 'Check Out',
+            icon: 'git-branch',
+            disabled: current,
+            onSelect: () => void checkOut(params, project),
+          },
+        ] as MenuEntry[])
+      : []),
     { separator: true },
     { label: 'Copy Link', icon: 'link', onSelect: () => void useGit.getState().copy(review.url) },
     {
@@ -375,7 +406,7 @@ function ReviewRow({
   ];
   return (
     <div
-      className={`git-hosting-row ${review.draft ? 'draft' : ''}`}
+      className={`git-hosting-row state-${review.state} ${review.draft ? 'draft' : ''}`}
       data-row={review.number}
       tabIndex={first ? 0 : -1}
       title={`${review.title}\n${review.url}`}
@@ -386,6 +417,7 @@ function ReviewRow({
       <div className="git-hosting-main">
         <div className="git-hosting-title">
           <span className="text">{review.title}</span>
+          {!open && <span className={`git-ref-badge remote state-${review.state}`}>{review.state}</span>}
           {review.draft && <span className="git-ref-badge remote">Draft</span>}
           {review.fork && (
             <span className="git-ref-badge remote" title="The branch lives in another repository">
@@ -411,25 +443,27 @@ function ReviewRow({
         </div>
       </div>
       <span className="git-hosting-time">{displayTime(review.updated)}</span>
-      <span className="git-hosting-actions">
-        <IconButton
-          icon="columns"
-          label="Show changes"
-          onClick={(event) => {
-            event.stopPropagation();
-            void showChanges(params);
-          }}
-        />
-        <IconButton
-          icon="git-branch"
-          label={current ? 'Already checked out' : 'Check out'}
-          disabled={current}
-          onClick={(event) => {
-            event.stopPropagation();
-            void checkOut(params, project);
-          }}
-        />
-      </span>
+      {open && (
+        <span className="git-hosting-actions">
+          <IconButton
+            icon="columns"
+            label="Show changes"
+            onClick={(event) => {
+              event.stopPropagation();
+              void showChanges(params);
+            }}
+          />
+          <IconButton
+            icon="git-branch"
+            label={current ? 'Already checked out' : 'Check out'}
+            disabled={current}
+            onClick={(event) => {
+              event.stopPropagation();
+              void checkOut(params, project);
+            }}
+          />
+        </span>
+      )}
     </div>
   );
 }

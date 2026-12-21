@@ -174,8 +174,10 @@ export interface GitHostingConfig {
   refreshInterval: number;
   /** Merge requests and pipelines to load, the most recent first. */
   limit: number;
-  /** Merge requests shown first: all open ones, or the user's own and those waiting for them. */
+  /** Merge requests shown first: all of them, or the user's own and those waiting for them. */
   reviewFilter: 'all' | 'mine';
+  /** Merge requests shown first, by state. */
+  reviewState: GitReviewState | 'all';
   /** Pipelines shown first: of every branch, or of the current one. */
   pipelineBranch: 'all' | 'current';
 }
@@ -184,6 +186,7 @@ export const DEFAULT_HOSTING_CONFIG: GitHostingConfig = {
   refreshInterval: 15,
   limit: 30,
   reviewFilter: 'all',
+  reviewState: 'open',
   pipelineBranch: 'all',
 };
 
@@ -198,6 +201,10 @@ export function normalizeHostingConfig(input?: Partial<GitHostingConfig> | null)
       ? Math.max(5, Math.min(100, Math.round(limit)))
       : DEFAULT_HOSTING_CONFIG.limit,
     reviewFilter: input?.reviewFilter === 'mine' ? 'mine' : 'all',
+    reviewState:
+      input?.reviewState === 'merged' || input?.reviewState === 'closed' || input?.reviewState === 'all'
+        ? input.reviewState
+        : 'open',
     pipelineBranch: input?.pipelineBranch === 'current' ? 'current' : 'all',
   };
 }
@@ -217,9 +224,13 @@ export interface GitHostingProject {
   tokenUrl?: string;
 }
 
+/** Closed means closed without a merge, as GitLab counts it. */
+export type GitReviewState = 'open' | 'merged' | 'closed';
+
 export interface GitMergeRequest {
   number: number;
   title: string;
+  state: GitReviewState;
   url: string;
   author: string;
   sourceBranch: string;
@@ -257,6 +268,8 @@ export interface GitHostingParams {
   /** Remote to read; the current branch's remote or `origin` when absent. */
   remote?: string;
   list: 'reviews' | 'pipelines';
+  /** Merge requests in this state; open ones when absent. */
+  state?: GitReviewState | 'all';
   /** Pipelines of this branch only. */
   branch?: string;
 }

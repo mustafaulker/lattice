@@ -6,6 +6,7 @@ import type {
   GitHostingResult,
   GitMergeRequest,
   GitPipeline,
+  GitReviewState,
   GitPipelineStatus,
   GitRemote,
 } from '@lattice/protocol';
@@ -127,14 +128,14 @@ export class Hosting {
     projects: GitHostingProject[],
     project: GitHostingProject | null,
     list: 'reviews' | 'pipelines',
-    options: { limit: number; branch?: string },
+    options: { limit: number; state?: GitReviewState | 'all'; branch?: string },
   ): Promise<GitHostingResult> {
     if (!project) return { projects, project: null, state: 'none' };
     const token = await this.token(project, false);
     try {
       const user = token ? await this.user(project, token) : undefined;
       if (list === 'reviews') {
-        const reviews = await this.reviews(project, token, options.limit, user);
+        const reviews = await this.reviews(project, token, options.limit, options.state ?? 'open', user);
         return { projects, project, state: 'ok', user, reviews };
       }
       const pipelines = await this.pipelines(project, token, options.limit, options.branch);
@@ -203,6 +204,7 @@ export class Hosting {
     project: GitHostingProject,
     token: string | undefined,
     limit: number,
+    state: GitReviewState | 'all',
     user: string | undefined,
   ): Promise<GitMergeRequest[]> {
     const mine = (people: Array<{ username?: string; login?: string } | null | undefined>) =>
@@ -212,11 +214,17 @@ export class Hosting {
         project,
         token,
         `/projects/${encodeURIComponent(project.path)}/merge_requests`,
-        { state: 'opened', order_by: 'updated_at', sort: 'desc', per_page: String(limit) },
+        {
+          state: state === 'open' ? 'opened' : state,
+          order_by: 'updated_at',
+          sort: 'desc',
+          per_page: String(limit),
+        },
       );
       return items.map((item) => ({
         number: item.iid,
         title: item.title,
+        state: item.state === 'merged' ? 'merged' : item.state === 'closed' ? 'closed' : 'open',
         url: item.web_url,
         author: item.author?.username ?? '',
         sourceBranch: item.source_branch,
@@ -228,25 +236,31 @@ export class Hosting {
         mine: mine([item.author, ...(item.assignees ?? []), ...(item.reviewers ?? [])]),
       }));
     }
+    // GitHub counts merged pull requests as closed; they are told apart by `merged_at`.
     const items = await this.get<GitHubPullRequest[]>(project, token, `/repos/${project.path}/pulls`, {
-      state: 'open',
+      state: state === 'open' ? 'open' : state === 'all' ? 'all' : 'closed',
       sort: 'updated',
       direction: 'desc',
       per_page: String(limit),
     });
-    return items.map((item) => ({
-      number: item.number,
-      title: item.title,
-      url: item.html_url,
-      author: item.user?.login ?? '',
-      sourceBranch: item.head.ref,
-      targetBranch: item.base.ref,
-      fork: item.head.repo?.full_name !== item.base.repo?.full_name,
-      draft: Boolean(item.draft),
-      updated: seconds(item.updated_at),
-      labels: (item.labels ?? []).map((label) => label.name),
-      mine: mine([item.user, ...(item.assignees ?? []), ...(item.requested_reviewers ?? [])]),
-    }));
+    const stateOf = (item: GitHubPullRequest): GitReviewState =>
+      item.state === 'open' ? 'open' : item.merged_at ? 'merged' : 'closed';
+    return items
+      .filter((item) => state === 'all' || stateOf(item) === state)
+      .map((item) => ({
+        number: item.number,
+        title: item.title,
+        state: stateOf(item),
+        url: item.html_url,
+        author: item.user?.login ?? '',
+        sourceBranch: item.head.ref,
+        targetBranch: item.base.ref,
+        fork: item.head.repo?.full_name !== item.base.repo?.full_name,
+        draft: Boolean(item.draft),
+        updated: seconds(item.updated_at),
+        labels: (item.labels ?? []).map((label) => label.name),
+        mine: mine([item.user, ...(item.assignees ?? []), ...(item.requested_reviewers ?? [])]),
+      }));
   }
 
   private async pipelines(
@@ -396,6 +410,7 @@ interface GitLabPerson {
 interface GitLabMergeRequest {
   iid: number;
   title: string;
+  state?: string;
   web_url: string;
   author?: GitLabPerson;
   assignees?: GitLabPerson[];
@@ -428,6 +443,8 @@ interface GitHubPerson {
 interface GitHubPullRequest {
   number: number;
   title: string;
+  state?: string;
+  merged_at?: string | null;
   html_url: string;
   user?: GitHubPerson | null;
   assignees?: GitHubPerson[] | null;

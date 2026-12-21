@@ -2823,7 +2823,17 @@
   color: var(--lat-fg-faint);
 }
 
-.git-hosting-row.status-failed .git-hosting-icon {
+.git-hosting-row.status-failed .git-hosting-icon,
+.git-hosting-row.state-closed .git-hosting-icon {
+  color: var(--lat-red);
+}
+
+.git-hosting-row.state-merged .git-hosting-icon,
+.git-ref-badge.state-merged {
+  color: var(--lat-purple);
+}
+
+.git-ref-badge.state-closed {
   color: var(--lat-red);
 }
 

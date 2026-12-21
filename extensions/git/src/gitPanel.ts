@@ -740,6 +740,7 @@ export class GitPanel {
     const { limit } = readConfig(this.scope()).hosting;
     const result = await this.hosting.list(projects, project, params.list, {
       limit,
+      state: params.state,
       branch: params.branch ? assertBranch(params.branch) : undefined,
     });
     // GitLab names few pipelines; the commit's subject says what each one built.
@@ -936,6 +937,7 @@ export function readConfig(scope?: vscode.Uri): GitConfig {
       refreshInterval: config.get<number>('hosting.refreshInterval'),
       limit: config.get<number>('hosting.limit'),
       reviewFilter: config.get<GitHostingConfig['reviewFilter']>('hosting.reviewFilter'),
+      reviewState: config.get<GitHostingConfig['reviewState']>('hosting.reviewState'),
       pipelineBranch: config.get<GitHostingConfig['pipelineBranch']>('hosting.pipelineBranch'),
     }),
     ui: readUiConfig(config),
