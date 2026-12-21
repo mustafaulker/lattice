@@ -53,6 +53,7 @@ import {
   normalizeAutoFetchConfig,
   normalizeHostingConfig,
   normalizeUiConfig,
+  PANEL_VISIBLE_EVENT,
 } from '@lattice/protocol';
 import { assertSha, GitError, GitService } from './gitService';
 import { Hosting, hostingProjects } from './hosting';
@@ -77,11 +78,13 @@ export class GitPanel {
   private readonly undo = new UndoLog((reason) => this.confirmLoss(reason));
   private lastPatch: { text: string; bytes: Buffer } | undefined;
   private readonly hosting: Hosting;
+  /** The state last sent to the window; the hosting lists read their remotes from it. */
+  private known: GitRepoState | undefined;
 
   static show(
     context: vscode.ExtensionContext,
     service: GitService,
-    onRefresh: () => void,
+    onRefresh: (state?: GitRepoState) => void,
     initialView?: ViewPayload,
     hooks: GitPanelHooks = {},
   ): GitPanel {
@@ -108,7 +111,7 @@ export class GitPanel {
     panel: vscode.WebviewPanel,
     context: vscode.ExtensionContext,
     service: GitService,
-    onRefresh: () => void,
+    onRefresh: (state?: GitRepoState) => void,
     initialView?: ViewPayload,
     hooks: GitPanelHooks = {},
   ): GitPanel {
@@ -125,7 +128,7 @@ export class GitPanel {
     private readonly panel: vscode.WebviewPanel,
     private readonly context: vscode.ExtensionContext,
     private service: GitService,
-    private readonly onRefresh: () => void,
+    private readonly onRefresh: (state?: GitRepoState) => void,
     private initialView?: ViewPayload,
     private readonly hooks: GitPanelHooks = {},
   ) {
@@ -151,6 +154,9 @@ export class GitPanel {
       this.revisionProvider.dispose();
       if (GitPanel.current === this) GitPanel.current = undefined;
     });
+    this.panel.onDidChangeViewState(({ webviewPanel }) =>
+      this.postEvent(PANEL_VISIBLE_EVENT, webviewPanel.visible),
+    );
     this.panel.webview.onDidReceiveMessage((message: ToHost) => void this.onMessage(message));
   }
 
@@ -162,6 +168,7 @@ export class GitPanel {
   setService(service: GitService): void {
     if (this.service.root === service.root) return;
     this.service = service;
+    this.known = undefined;
     void this.sendInit();
   }
 
@@ -180,13 +187,16 @@ export class GitPanel {
     void this.panel.webview.postMessage({ kind: 'event', event, payload } satisfies ToWebview);
   }
 
-  async sendState(state?: GitRepoState): Promise<void> {
-    if (this.disposed) return;
+  async sendState(state?: GitRepoState): Promise<GitRepoState | undefined> {
+    if (this.disposed) return undefined;
     try {
       const value = state ?? (await this.service.getState());
+      this.known = value;
       this.postEvent('git/state', value);
+      return value;
     } catch (error) {
       this.postError(error);
+      return undefined;
     }
   }
 
@@ -212,9 +222,9 @@ export class GitPanel {
         this.hooks.onRemoteActivity?.();
       }
       this.post({ kind: 'response', id: message.id, result });
-      if (isMutation(message.method)) {
-        await this.sendState();
-        this.onRefresh();
+      if (isMutation(message.method, message.params)) {
+        // The status bar takes the same state instead of reading it again.
+        this.onRefresh(await this.sendState());
       }
     } catch (error) {
       this.post({
@@ -232,8 +242,10 @@ export class GitPanel {
 
   private async initPayload(): Promise<GitInitPayload> {
     const { root } = this.service;
+    const state = await safe(() => this.service.getState());
+    this.known = state ?? undefined;
     return {
-      state: await safe(() => this.service.getState()),
+      state,
       draft: this.context.workspaceState.get<GitCommitDraft>(draftKey(root)),
       config: readConfig(this.scope()),
       version: this.context.extension.packageJSON.version,
@@ -279,7 +291,8 @@ export class GitPanel {
         return this.initPayload();
       }
       case GIT_METHODS.state:
-        return this.service.getState();
+        this.known = await this.service.getState();
+        return this.known;
       case GIT_METHODS.log:
         return this.service.getLog(p as unknown as GitLogParams);
       case GIT_METHODS.reflog:
@@ -741,7 +754,7 @@ export class GitPanel {
   private async hostingTarget(
     remote?: string,
   ): Promise<{ projects: GitHostingProject[]; project: GitHostingProject | null }> {
-    const state = await this.service.getState();
+    const state = await this.knownState();
     const projects = await hostingProjects(state.remotes, readHostingServers(this.scope()));
     const project =
       projects.find((item) => item.remote === remote) ??
@@ -770,8 +783,13 @@ export class GitPanel {
     return result;
   }
 
+  /** The window's state when it has one: remotes and upstream move with a state event. */
+  private async knownState(): Promise<GitRepoState> {
+    return this.known ?? (await this.service.getState());
+  }
+
   private async hostingProject(remote: string): Promise<GitHostingProject | undefined> {
-    const state = await this.service.getState();
+    const state = await this.knownState();
     const projects = await hostingProjects(state.remotes, readHostingServers(this.scope()));
     return projects.find((project) => project.remote === remote);
   }
@@ -930,7 +948,8 @@ function reviewRef(project: GitHostingProject, number: number): string {
   return project.kind === 'github' ? `refs/pull/${id}/head` : `refs/merge-requests/${id}/head`;
 }
 
-function isMutation(method: string): boolean {
+function isMutation(method: string, params: unknown): boolean {
+  if (method === GIT_METHODS.stash) return (params as GitStashParams | undefined)?.action !== 'list';
   return !NON_MUTATION_METHODS.has(method);
 }
 

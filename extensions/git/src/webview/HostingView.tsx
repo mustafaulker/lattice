@@ -48,6 +48,9 @@ const STATUS: Record<GitPipelineStatus, { icon: IconName | null; label: string }
 /** A list read this recently is shown again as it is; an older one is read again behind it. */
 const FRESH_MS = 60_000;
 
+/** Jobs of finished pipelines, which do not change; opening one again shows them at once. */
+const finishedJobs = new Map<string, GitPipelineJob[]>();
+
 function isGoing(status: GitPipelineStatus): boolean {
   return status === 'running' || status === 'pending';
 }
@@ -60,25 +63,32 @@ export function HostingView({ section }: { section: Section }) {
   const [onlyMine, setOnlyMine] = useState(settings.reviewFilter === 'mine');
   const [reviewState, setReviewState] = useState<GitReviewState | 'all'>(settings.reviewState);
   const [currentBranch, setCurrentBranch] = useState(settings.pipelineBranch === 'current');
-  const [result, setResult] = useState<GitHostingResult | null>(null);
-  const [loading, setLoading] = useState(true);
+  /** Every list read in this tab by what it shows, so going back to a filter shows it at once. */
+  const [lists, setLists] = useState<Readonly<Record<string, GitHostingResult>>>({});
+  const [latest, setLatest] = useState<GitHostingResult | null>(null);
+  const [loadingKeys, setLoadingKeys] = useState<ReadonlySet<string>>(new Set());
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
   const [refreshed, setRefreshed] = useState(0);
-  const [error, setError] = useState<string | null>(null);
   const requestSeq = useRef(0);
-  /** The list on screen or on its way, and when it was asked for. */
-  const read = useRef<{ key: string; at: number } | null>(null);
+  /** The newest request for each list, and when it was asked for. */
+  const reads = useRef(new Map<string, { id: number; at: number }>());
   const { menu, openMenu } = useMenu();
   const list = useRowList();
 
   const pipelineBranch = section === 'pipelines' && currentBranch ? (branch ?? undefined) : undefined;
   const listKey = [remote ?? '', section, reviewState, pipelineBranch ?? ''].join('\n');
+  const result = lists[listKey] ?? null;
+  const loading = loadingKeys.has(listKey);
+  const error = failure?.key === listKey ? failure.message : null;
   const load = useCallback(
     async (quiet = false) => {
-      const requestId = ++requestSeq.current;
-      read.current = { key: listKey, at: Date.now() };
-      if (!quiet) setLoading(true);
+      const key = listKey;
+      const id = ++requestSeq.current;
+      reads.current.set(key, { id, at: Date.now() });
+      const newest = () => reads.current.get(key)?.id === id;
+      if (!quiet) setLoadingKeys((keys) => new Set(keys).add(key));
       try {
         const value = await bridge.request<GitHostingResult>(GIT_METHODS.hosting, {
           remote,
@@ -86,24 +96,39 @@ export function HostingView({ section }: { section: Section }) {
           state: section === 'reviews' ? reviewState : undefined,
           branch: pipelineBranch,
         });
-        if (requestId !== requestSeq.current) return;
-        setResult(value);
-        setError(null);
+        if (!newest()) return;
+        setLists((all) => ({ ...all, [key]: value }));
+        setLatest(value);
+        setFailure((failed) => (failed?.key === key ? null : failed));
         setRefreshed((count) => count + 1);
       } catch (reason) {
-        if (requestId === requestSeq.current) {
-          // A failed background refresh keeps the list; the next one may get through.
-          read.current = quiet ? { key: listKey, at: 0 } : null;
-          if (!quiet) setError(errorDetail(reason) ?? String(reason));
-        }
+        if (!newest()) return;
+        // A failed background refresh keeps the list; showing it again retries.
+        reads.current.set(key, { id, at: 0 });
+        if (!quiet) setFailure({ key, message: errorDetail(reason) ?? String(reason) });
       } finally {
-        if (requestId === requestSeq.current) setLoading(false);
+        if (newest()) {
+          setLoadingKeys((keys) => {
+            if (!keys.has(key)) return keys;
+            const next = new Set(keys);
+            next.delete(key);
+            return next;
+          });
+        }
       }
     },
     [remote, section, reviewState, pipelineBranch, listKey],
   );
+  /** Another account sees other lists: forget every one read so far. */
+  const reloadAll = useCallback(() => {
+    reads.current.clear();
+    setLists({});
+    void load();
+  }, [load]);
 
-  const project = result?.project ?? null;
+  // The bar keeps the last answer while another filter's list is on its way.
+  const shell = result ?? latest;
+  const project = shell?.project ?? null;
   const words = hostingNouns(project?.kind);
   // The remote picked here may be on the other service, which names the list differently.
   useEffect(() => {
@@ -117,20 +142,21 @@ export function HostingView({ section }: { section: Section }) {
   const pipelines = section === 'pipelines' ? (result?.pipelines ?? null) : null;
   const going = pipelines?.some((item) => isGoing(item.status)) ?? false;
   const every = going && settings.refreshInterval > 0 ? settings.refreshInterval * 1000 : 0;
+  const hasList = result !== null;
   useEffect(() => {
-    const last = read.current;
-    const same = last?.key === listKey;
-    if (!same || Date.now() - last.at >= (every || FRESH_MS)) void load(same);
+    const read = reads.current.get(listKey);
+    if (!read || Date.now() - read.at >= (every || FRESH_MS)) void load(hasList);
     if (!every) return;
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') void load(true);
+      if (bridge.visible) void load(true);
     }, every);
     return () => clearInterval(timer);
-  }, [load, listKey, every]);
+  }, [load, listKey, every, hasList]);
 
   const reviews = section === 'reviews' ? (result?.reviews ?? null) : null;
   const shownReviews = reviews && onlyMine ? reviews.filter((item) => item.mine) : reviews;
-  const signedIn = Boolean(result?.user);
+  const signedIn = Boolean(shell?.user);
+  const projects = shell?.projects ?? [];
 
   const moreEntries = (): MenuEntry[] => [
     {
@@ -145,9 +171,7 @@ export function HostingView({ section }: { section: Section }) {
             label: `Forget the Token for ${project.host}`,
             icon: 'key',
             onSelect: () =>
-              void bridge
-                .request(GIT_METHODS.hostingSignOut, { remote: project.remote })
-                .then(() => void load()),
+              void bridge.request(GIT_METHODS.hostingSignOut, { remote: project.remote }).then(reloadAll),
           },
         ] as MenuEntry[])
       : []),
@@ -160,7 +184,7 @@ export function HostingView({ section }: { section: Section }) {
   ];
 
   const remoteEntries = (): MenuEntry[] =>
-    (result?.projects ?? []).map((item) => ({
+    projects.map((item) => ({
       label: `${item.remote === project?.remote ? '● ' : ''}${item.remote} — ${item.host}/${item.path}`,
       icon: 'globe',
       onSelect: () => setRemote(item.remote),
@@ -171,11 +195,11 @@ export function HostingView({ section }: { section: Section }) {
     const done = await bridge
       .request<boolean>(GIT_METHODS.hostingSignIn, { remote: project.remote })
       .catch(() => false);
-    if (done) void load();
+    if (done) reloadAll();
   };
 
   let body;
-  if (loading && !(reviews ?? pipelines)) {
+  if (!(reviews ?? pipelines) && (loading || (!result && !error))) {
     body = <Loading label={section === 'reviews' ? `Loading ${words.reviews.toLowerCase()}…` : 'Loading…'} />;
   } else if (error) {
     body = (
@@ -336,21 +360,21 @@ export function HostingView({ section }: { section: Section }) {
             type="button"
             className="lat-btn git-hosting-project"
             title={
-              (result?.projects.length ?? 0) > 1
+              projects.length > 1
                 ? `${project.webUrl} — choose another remote`
                 : `${project.remote}: ${project.webUrl}`
             }
-            disabled={(result?.projects.length ?? 0) < 2}
+            disabled={projects.length < 2}
             onClick={(event) => openMenu(event, remoteEntries())}
           >
             <Icon name="globe" size={12} />
             <span className="name">
               {project.host}/{project.path}
             </span>
-            {(result?.projects.length ?? 0) > 1 && <Icon name="chevron-down" size={10} />}
+            {projects.length > 1 && <Icon name="chevron-down" size={10} />}
           </button>
         )}
-        {section === 'reviews' && project && branch && result?.state === 'ok' && (
+        {section === 'reviews' && project && branch && shell?.state === 'ok' && (
           <Button
             icon="plus"
             title={`Open a new ${words.review} for ${branch} in the browser`}
@@ -597,11 +621,13 @@ function PipelineJobs({
   pipeline: GitPipeline;
   refreshed: number;
 }) {
-  const [jobs, setJobs] = useState<GitPipelineJob[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
   // A finished pipeline's jobs stay as they are; a going one's are read with each list.
-  const key = [remote, pipeline.id, pipeline.status, isGoing(pipeline.status) ? refreshed : ''].join('\n');
-  const readKey = useRef<string | null>(null);
+  const going = isGoing(pipeline.status);
+  const key = [remote, pipeline.id, pipeline.status, going ? refreshed : ''].join('\n');
+  const kept = going ? undefined : finishedJobs.get(key);
+  const [jobs, setJobs] = useState<GitPipelineJob[] | null>(kept ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const readKey = useRef<string | null>(kept ? key : null);
   useEffect(() => {
     if (readKey.current === key) return;
     let live = true;
@@ -610,6 +636,10 @@ function PipelineJobs({
       .then((value) => {
         if (!live) return;
         readKey.current = key;
+        if (!going) {
+          finishedJobs.set(key, value);
+          if (finishedJobs.size > 50) finishedJobs.delete(finishedJobs.keys().next().value!);
+        }
         setJobs(value);
         setError(null);
       })
@@ -617,7 +647,7 @@ function PipelineJobs({
     return () => {
       live = false;
     };
-  }, [key, remote, pipeline.id]);
+  }, [key, remote, pipeline.id, going]);
 
   if (error) return <div className="git-pipeline-jobs empty">{error}</div>;
   if (!jobs) {
@@ -702,6 +732,12 @@ function openUrl(url: string): void {
 /** Fetches both sides, then compares them as the merge request does: since the branches split. */
 async function showChanges(params: GitReviewParams, review: GitMergeRequest, mark: string): Promise<void> {
   const store = useGit.getState();
+  // A merged or closed one no longer moves, so its open comparison is still right.
+  const open = store.tabs.find((tab) => tab.kind === 'compare' && tab.review?.url === review.url);
+  if (open && review.state !== 'open') {
+    store.activateTab(open.id);
+    return;
+  }
   const result = (await store.runAction(GIT_METHODS.reviewFetch, params)) as GitReviewFetchResult;
   if (result.ok && result.base && result.head) {
     store.openCompare({

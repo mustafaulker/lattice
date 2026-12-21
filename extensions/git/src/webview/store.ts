@@ -227,7 +227,8 @@ interface GitUiState {
   loadWorktrees(): Promise<void>;
   selectChangesFile(selection: ChangesSelection): Promise<void>;
   clearChangesSelection(): void;
-  refreshAll(): Promise<void>;
+  /** Reads the repository again; `force` also reads the history and stash when nothing moved. */
+  refreshAll(force?: boolean): Promise<void>;
   handleOpenView(view: GitOpenViewPayload): Promise<void>;
   goToRevision(input: string): Promise<void>;
   setMessage(message: string): void;
@@ -337,6 +338,20 @@ let historyGeneration = 0;
  */
 const slotReads = new Map<string, { key: string; generation: number }>();
 
+/**
+ * Logs read for recent filters; switching back to one with the history unchanged
+ * shows it without running git log again.
+ */
+const logReads = new Map<string, { generation: number; result: GitLogResult }>();
+const LOG_READS = 8;
+
+function samePreview(
+  a: { path: string; origPath?: string; sha: string; parent?: string } | null,
+  b: { path: string; origPath?: string; sha: string; parent?: string },
+): boolean {
+  return a?.path === b.path && a.origPath === b.origPath && a.sha === b.sha && a.parent === b.parent;
+}
+
 function slotRead(slot: string, key: string, generation: number): 'fresh' | 'stale' | 'other' {
   const read = slotReads.get(slot);
   if (read?.key !== key) return 'other';
@@ -439,6 +454,7 @@ export const useGit = create<GitUiState>((set, get) => ({
     if (opened) {
       historyGeneration += 1;
       slotReads.clear();
+      logReads.clear();
       unusedAnswers.clear();
     }
     set({
@@ -524,7 +540,7 @@ export const useGit = create<GitUiState>((set, get) => ({
     });
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const result = await bridge.request<GitLogResult>(GIT_METHODS.log, {
+        const params = {
           limit: get().logLimit,
           all: filter.all,
           unpushed: filter.unpushed,
@@ -536,8 +552,18 @@ export const useGit = create<GitUiState>((set, get) => ({
           firstParent: filter.firstParent || undefined,
           noMerges: filter.noMerges || undefined,
           sort: filter.sort,
-        });
+        };
+        const key = JSON.stringify(params);
+        const generation = historyGeneration;
+        const cached = logReads.get(key);
+        const result =
+          cached?.generation === generation
+            ? cached.result
+            : await bridge.request<GitLogResult>(GIT_METHODS.log, params);
         if (requestId !== logRequestSeq) return;
+        logReads.delete(key);
+        logReads.set(key, { generation, result });
+        if (logReads.size > LOG_READS) logReads.delete(logReads.keys().next().value!);
         const maxLimit = Math.max(1, get().config.logLimit);
         set({
           log: result.commits,
@@ -596,6 +622,14 @@ export const useGit = create<GitUiState>((set, get) => ({
 
   async selectCommit(sha, parent, delay = 0) {
     const parentKey = parent ?? null;
+    const key = `${sha}:${parentKey ?? ''}`;
+    // A commit's files never change: picking it again only closes the file preview.
+    const { selectedSha, selectedParent } = get();
+    if (selectedSha === sha && selectedParent === parentKey && slotRead('commit', key, 0) === 'fresh') {
+      set({ preview: null, previewDiff: null, previewError: null });
+      return;
+    }
+    slotReads.delete('commit');
     const requestId = ++commitRequestSeq;
     const isCurrent = () => requestId === commitRequestSeq && get().selectedSha === sha;
     set({
@@ -618,7 +652,9 @@ export const useGit = create<GitUiState>((set, get) => ({
         sha,
         parent: parent ?? undefined,
       });
-      if (isCurrent()) set({ commitFiles: files, commitFilesLoading: false });
+      if (!isCurrent()) return;
+      set({ commitFiles: files, commitFilesLoading: false });
+      slotReads.set('commit', { key, generation: 0 });
     } catch (error) {
       if (!isCurrent()) return;
       set({ commitFilesLoading: false });
@@ -638,17 +674,16 @@ export const useGit = create<GitUiState>((set, get) => ({
   },
 
   async previewCommitFile(params) {
+    const { preview, previewDiff, previewLoading } = get();
+    // The same file of the same commit is already on screen.
+    if (preview && previewDiff && !previewLoading && samePreview(preview, params)) return;
     set({
       preview: params,
       previewDiff: null,
       previewLoading: true,
       previewError: null,
     });
-    const isCurrent = () =>
-      get().preview?.path === params.path &&
-      get().preview?.origPath === params.origPath &&
-      get().preview?.sha === params.sha &&
-      get().preview?.parent === params.parent;
+    const isCurrent = () => samePreview(get().preview, params);
     try {
       const diff = await bridge.request<FileDiff | null>(GIT_METHODS.fileDiff, {
         path: params.path,
@@ -843,7 +878,8 @@ export const useGit = create<GitUiState>((set, get) => ({
     try {
       await bridge.request<GitConsoleEntry>(GIT_METHODS.consoleRun, { command });
       await get().loadConsole();
-      await get().refreshAll();
+      // The command may have changed anything, so read everything again.
+      await get().refreshAll(true);
     } catch (error) {
       set({ consoleLoading: false, consoleInput: get().consoleInput || command });
       get().toast('error', 'Could not run the git command.', errorDetail(error));
@@ -938,14 +974,9 @@ export const useGit = create<GitUiState>((set, get) => ({
     });
   },
 
-  async refreshAll() {
-    // Branches and HEAD move under the cache, so start a refresh from scratch.
-    historyGeneration += 1;
-    set({ containing: {} });
+  async refreshAll(force = false) {
     try {
       const state = await bridge.request<GitRepoState>(GIT_METHODS.state);
-      set({ repo: state, revision: get().revision + 1 });
-      void get().loadWorktrees();
       const selection = get().changesSelection;
       if (selection) {
         const updated = state.entries.find(
@@ -954,6 +985,15 @@ export const useGit = create<GitUiState>((set, get) => ({
         if (updated) set({ changesSelection: { entry: updated, scope: selection.scope } });
         else get().clearChangesSelection();
       }
+      // After an action only what moved is read again, as for a state event.
+      if (!force) {
+        get().applyState(state);
+        return;
+      }
+      // Branches and HEAD move under the cache, so start a refresh from scratch.
+      historyGeneration += 1;
+      set({ repo: state, revision: get().revision + 1, containing: {} });
+      void get().loadWorktrees();
       await Promise.all([loadChangesDiff(get, set), get().loadLog(), get().loadStash()]);
     } catch (error) {
       get().toast('error', 'Could not refresh the repository.', errorDetail(error));

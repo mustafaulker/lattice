@@ -171,7 +171,11 @@ export function CompareView({ tab }: { tab: CompareTab }) {
                 data-row={file.path}
                 tabIndex={selected?.path === file.path ? 0 : -1}
                 className={`git-compare-row ${selected?.path === file.path ? 'selected' : ''}`}
-                onClick={() => void selectFile(file)}
+                onClick={() => {
+                  // The file on screen stays; a changed one reloads with the comparison.
+                  if (file.path === selected?.path && file.origPath === selected.origPath && diff) return;
+                  void selectFile(file);
+                }}
                 title={file.origPath ? `${file.origPath} → ${file.path}` : file.path}
               >
                 <span className={`git-file-status ${file.status}`}>{statusFromDiff(file.status)}</span>
@@ -430,7 +434,10 @@ function fromSides(left: string | null, right: string | null, mergeBase: boolean
 
 /** Changes whenever the compared content may have changed. */
 function comparedVersion(state: ReturnType<typeof useGit.getState>, tab: CompareTab): string {
+  // A side given by its hash never moves; other revisions follow HEAD.
   const shaOf = (name = 'HEAD') =>
-    state.repo?.refs.find((ref) => ref.name === name)?.sha ?? state.repo?.head ?? '';
+    /^[0-9a-f]{40}$/i.test(name)
+      ? name
+      : (state.repo?.refs.find((ref) => ref.name === name)?.sha ?? state.repo?.head ?? '');
   return `${shaOf(tab.base)} ${tab.workingTree ? state.revision : shaOf(tab.head)}`;
 }

@@ -112,7 +112,13 @@ class GitExtension {
       );
       return;
     }
-    GitPanel.show(this.context, service, () => void this.refreshStatus(), view, this.panelHooks).reveal();
+    GitPanel.show(
+      this.context,
+      service,
+      (state) => void this.refreshStatus(state),
+      view,
+      this.panelHooks,
+    ).reveal();
   }
 
   private readonly panelHooks: GitPanelHooks = {
@@ -175,14 +181,14 @@ class GitExtension {
     if (GitPanel.current) await GitPanel.current.sendState(state);
   }
 
-  private async refreshStatus(): Promise<GitRepoState | undefined> {
+  private async refreshStatus(known?: GitRepoState): Promise<GitRepoState | undefined> {
     try {
       const service = await this.ensureService();
       if (!service) {
         this.statusBar.hide();
         return undefined;
       }
-      const repo = await service.getState();
+      const repo = known ?? (await service.getState());
       this.lastState = repo;
       this.renderStatus(repo);
       return repo;

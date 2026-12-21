@@ -277,7 +277,7 @@ export function Header() {
             {
               label: 'Refresh',
               icon: 'refresh',
-              onSelect: () => void useGit.getState().refreshAll(),
+              onSelect: () => void useGit.getState().refreshAll(true),
             },
           ])
         }
@@ -419,7 +419,7 @@ export function Header() {
           )}
         </span>
       )}
-      <IconButton icon="refresh" label="Refresh" onClick={() => void useGit.getState().refreshAll()} />
+      <IconButton icon="refresh" label="Refresh" onClick={() => void useGit.getState().refreshAll(true)} />
 
       {menu}
     </div>
