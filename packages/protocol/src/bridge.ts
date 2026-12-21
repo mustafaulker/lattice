@@ -32,6 +32,7 @@ export const DB_METHODS = {
   deleteConnection: 'db/deleteConnection',
   forgetPassword: 'db/forgetPassword',
   testConnection: 'db/testConnection',
+  cancelTest: 'db/cancelTest',
   connect: 'db/connect',
   disconnect: 'db/disconnect',
   catalog: 'db/catalog',

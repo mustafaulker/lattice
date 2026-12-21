@@ -61,6 +61,8 @@ export class DbManager {
   private readonly connecting = new Map<string, Promise<DbService>>();
   /** The service of each attempt still opening, so a cancel can end it at once. */
   private readonly starting = new Map<string, DbService>();
+  /** The service of each test still running, by profile; a new test or a cancel ends it. */
+  private readonly tests = new Map<string, DbService>();
   private readonly versions = new Map<string, string>();
   private connectTimeoutMs = 10_000;
 
@@ -309,6 +311,8 @@ export class DbManager {
   async testConnection(profile: ConnectionProfile, password?: string): Promise<TestConnectionResult> {
     const started = Date.now();
     const service = await this.createService(profile, password ?? (await this.store.password(profile.id)));
+    this.cancelTest(profile.id);
+    this.tests.set(profile.id, service);
     try {
       await service.connect();
       const serverVersion = await service.version();
@@ -316,8 +320,15 @@ export class DbManager {
     } catch (error) {
       return { ok: false, message: describeError(error), latencyMs: Date.now() - started };
     } finally {
+      if (this.tests.get(profile.id) === service) this.tests.delete(profile.id);
       await service.dispose();
     }
+  }
+
+  /** Nothing runs on a test, so it ends at once. */
+  cancelTest(id: string): void {
+    this.tests.get(id)?.abort();
+    this.tests.delete(id);
   }
 
   async redisScan(params: RedisScanParams): Promise<RedisScanResult> {
@@ -370,8 +381,9 @@ export class DbManager {
   }
 
   async disposeAll(): Promise<void> {
-    for (const service of this.starting.values()) service.abort();
+    for (const service of [...this.starting.values(), ...this.tests.values()]) service.abort();
     this.starting.clear();
+    this.tests.clear();
     await Promise.all([...this.services.values()].map((service) => service.dispose().catch(() => undefined)));
     this.services.clear();
   }

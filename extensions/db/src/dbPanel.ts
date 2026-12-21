@@ -195,6 +195,9 @@ export class DbPanel {
         const input = p as unknown as { profile: ConnectionProfile; password?: string | null };
         return this.manager.testConnection(input.profile, input.password ?? undefined);
       }
+      case DB_METHODS.cancelTest:
+        this.manager.cancelTest(String(p.id));
+        return null;
       case DB_METHODS.connect: {
         const { id, reconnect } = p as unknown as ConnectParams;
         const state = await this.manager.connect(id, reconnect);

@@ -62,6 +62,7 @@ export interface DbUiState {
   closeDialog(): Promise<void>;
   setDialog(partial: Partial<ConnectionDialogState>): void;
   testDialog(): Promise<void>;
+  cancelTest(): void;
   forgetPassword(id: string): Promise<void>;
   saveDialog(connect: boolean): Promise<void>;
 
