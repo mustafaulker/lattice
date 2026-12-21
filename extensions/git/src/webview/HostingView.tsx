@@ -623,7 +623,8 @@ function PipelineJobs({
 }) {
   // A finished pipeline's jobs stay as they are; a going one's are read with each list.
   const going = isGoing(pipeline.status);
-  const key = [remote, pipeline.id, pipeline.status, going ? refreshed : ''].join('\n');
+  // The pipeline's address tells it apart across remotes and repositories.
+  const key = [pipeline.url, pipeline.status, going ? refreshed : ''].join('\n');
   const kept = going ? undefined : finishedJobs.get(key);
   const [jobs, setJobs] = useState<GitPipelineJob[] | null>(kept ?? null);
   const [error, setError] = useState<string | null>(null);
