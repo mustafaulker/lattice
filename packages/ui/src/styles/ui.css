@@ -228,6 +228,16 @@ textarea {
   cursor: default;
 }
 
+/* Stops something that runs; red only while there is something to stop. */
+.lat-iconbtn.danger:not(:disabled) {
+  color: var(--lat-red);
+}
+
+.lat-iconbtn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--lat-red) 12%, transparent);
+  color: var(--lat-red);
+}
+
 .lat-icon {
   display: inline-flex;
   flex: none;

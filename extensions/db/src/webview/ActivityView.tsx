@@ -178,6 +178,7 @@ export function ActivityView({ tab }: { tab: ActivityTab }) {
                         {state !== 'idle' && (
                           <IconButton
                             icon="stop"
+                            className="danger"
                             size={11}
                             label="Cancel the query"
                             onClick={() => stop(session, false)}

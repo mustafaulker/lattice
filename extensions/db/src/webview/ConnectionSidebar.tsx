@@ -145,8 +145,8 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
       entries: [
         loadingId === profileItem.id
           ? {
-              label: 'Cancel Connecting',
-              icon: 'close',
+              label: 'Stop Connecting',
+              icon: 'stop',
               onSelect: () => void useDb.getState().cancelConnect(profileItem.id),
             }
           : {
@@ -403,9 +403,10 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
           <span className="db-conn-connecting">
             <span className="lat-spinner small" />
             <IconButton
-              icon="close"
-              label={`Cancel connecting to ${item.name}`}
-              size={11}
+              icon="stop"
+              className="danger"
+              label={`Stop connecting to ${item.name}`}
+              size={10}
               onClick={(event) => {
                 event.stopPropagation();
                 void useDb.getState().cancelConnect(item.id);

@@ -520,10 +520,19 @@ export function ConnectionDialog() {
 
         <div className="db-modal-footer">
           {testing ? (
-            <Button variant="secondary" title="Stop the test" onClick={() => store().cancelTest()}>
-              <span className="lat-spinner small" />
-              Cancel test
-            </Button>
+            <>
+              <Button variant="secondary" disabled>
+                <span className="lat-spinner small" />
+                Testing…
+              </Button>
+              <IconButton
+                icon="stop"
+                className="danger"
+                label="Stop the test"
+                size={12}
+                onClick={() => store().cancelTest()}
+              />
+            </>
           ) : (
             <Button variant="secondary" icon="zap" onClick={() => submit(() => store().testDialog())}>
               Test

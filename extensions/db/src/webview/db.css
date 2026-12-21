@@ -51,6 +51,11 @@
   font-size: var(--lat-meta-size);
 }
 
+.db-loading .lat-iconbtn {
+  width: 20px;
+  height: 20px;
+}
+
 /* The server and version labels travel together: on a narrow toolbar they wrap
    to their own line as one block instead of being clipped at the edge. */
 .db-toolbar-meta {

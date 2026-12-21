@@ -174,7 +174,8 @@ export function ConsoleView({ tab }: { tab: ConsoleTab }) {
         </div>
         <IconButton
           icon="stop"
-          label={connecting ? 'Cancel connecting' : 'Cancel query'}
+          className="danger"
+          label={connecting ? 'Stop connecting' : 'Cancel query'}
           disabled={!tab.running}
           onClick={() => void useDb.getState().cancelConsole(tab.id)}
         />
