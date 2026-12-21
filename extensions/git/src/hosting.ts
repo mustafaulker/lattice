@@ -108,6 +108,9 @@ function tokenUrl(kind: GitHostingKind, host: string): string | undefined {
     : `https://${host}/settings/tokens/new?description=Lattice&scopes=repo`;
 }
 
+/** How long a project whose schedules could not be read keeps its scheduled pipelines untitled. */
+const SCHEDULE_RETRY_MS = 10 * 60_000;
+
 /** The server's answer when it refused the request; the list then asks for a sign-in. */
 class SignInNeeded extends Error {
   constructor(
@@ -126,6 +129,8 @@ type Fetch = typeof fetch;
  */
 export class Hosting {
   private readonly users = new Map<string, string>();
+  /** Each GitLab project's schedule descriptions by pipeline id, and when reading them last failed. */
+  private readonly schedules = new Map<string, { names: Map<number, string>; failedAt: number }>();
 
   constructor(
     private readonly secrets: vscode.SecretStorage,
@@ -364,13 +369,15 @@ export class Hosting {
         `/projects/${encodeURIComponent(project.path)}/pipelines`,
         { per_page: String(limit), ...(branch ? { ref: branch } : {}) },
       );
+      const schedules = await this.scheduleNames(project, token, items);
       return items.map((item) => ({
         id: item.id,
         url: item.web_url,
         status: gitLabStatus(item.status),
         ref: item.ref,
         sha: item.sha,
-        title: item.name ?? '',
+        // As GitLab titles a pipeline: its name, else its schedule's description, else the commit.
+        title: item.name || schedules.get(item.id) || '',
         source: item.source ?? '',
         created: seconds(item.created_at),
       }));
@@ -392,6 +399,50 @@ export class Hosting {
       user: run.actor?.login,
       created: seconds(run.run_started_at ?? run.created_at),
     }));
+  }
+
+  /**
+   * The description of the schedule behind each scheduled pipeline, which the pipeline list
+   * leaves out. Read again only when a scheduled pipeline it does not know yet shows up.
+   */
+  private async scheduleNames(
+    project: GitHostingProject,
+    token: string | undefined,
+    pipelines: GitLabPipeline[],
+  ): Promise<Map<number, string>> {
+    const key = `${project.host}/${project.path}`;
+    const known = this.schedules.get(key) ?? { names: new Map<number, string>(), failedAt: 0 };
+    this.schedules.set(key, known);
+    const wanted = pipelines.filter((item) => item.source === 'schedule' && !item.name);
+    if (wanted.every((item) => known.names.has(item.id))) return known.names;
+    // A project whose schedules this token cannot read is not asked on every refresh.
+    if (Date.now() - known.failedAt < SCHEDULE_RETRY_MS) return known.names;
+    try {
+      const path = `/projects/${encodeURIComponent(project.path)}/pipeline_schedules`;
+      const since = new Date(Math.min(...wanted.map((item) => Date.parse(item.created_at))) - 60_000);
+      const schedules = await this.get<GitLabSchedule[]>(project, token, path, { per_page: '100' });
+      const runs = await Promise.all(
+        schedules.slice(0, 20).map(async (schedule) => {
+          const pipelinesOf = await this.get<Array<{ id: number }>>(
+            project,
+            token,
+            `${path}/${schedule.id}/pipelines`,
+            {
+              sort: 'desc',
+              per_page: '100',
+              created_after: since.toISOString(),
+            },
+          );
+          return pipelinesOf.map((run) => [run.id, schedule.description ?? ''] as const);
+        }),
+      );
+      for (const [id, description] of runs.flat()) known.names.set(id, description);
+      // One that no schedule claims any more keeps the commit title.
+      for (const item of wanted) if (!known.names.has(item.id)) known.names.set(item.id, '');
+    } catch {
+      known.failedAt = Date.now();
+    }
+    return known.names;
   }
 
   private async get<T>(
@@ -531,6 +582,11 @@ interface GitLabPipeline {
   name?: string | null;
   source?: string;
   created_at: string;
+}
+
+interface GitLabSchedule {
+  id: number;
+  description?: string | null;
 }
 
 interface GitLabJob {
