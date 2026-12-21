@@ -956,6 +956,17 @@ export class GitService {
     return { ok: true };
   }
 
+  /** Whether Git ignores every one of these paths; a failure counts as no. */
+  async allIgnored(paths: string[]): Promise<boolean> {
+    const result = await this.run(['check-ignore', '--stdin', '-z'], {
+      input: `${paths.join('\0')}\0`,
+      quiet: true,
+    });
+    // Exit code 1 means none of them is ignored.
+    if (result.code !== 0) return false;
+    return new Set(result.stdout.split('\0').filter(Boolean)).size === new Set(paths).size;
+  }
+
   /** Subjects of the commits that this repository has, keyed by SHA. */
   async subjects(shas: string[]): Promise<Map<string, string>> {
     const known = [...new Set(shas)].filter((sha) => SHA_PATTERN.test(sha));

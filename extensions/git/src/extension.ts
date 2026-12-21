@@ -12,6 +12,9 @@ class GitExtension {
   private readonly disposables: vscode.Disposable[] = [];
   private readonly autoFetch: AutoFetcher;
   private debounce: ReturnType<typeof setTimeout> | undefined;
+  /** Working tree files changed since the last refresh, and whether .git itself changed. */
+  private changedPaths = new Set<string>();
+  private gitChanged = false;
   private watchingRoot: string | null = null;
   private lastState: GitRepoState | null = null;
   private autoFetchRoot: string | null | undefined;
@@ -264,9 +267,9 @@ class GitExtension {
     const watcher = vscode.workspace.createFileSystemWatcher(
       new vscode.RelativePattern(vscode.Uri.file(root), '**/*'),
     );
-    watcher.onDidChange(this.schedule, null, this.disposables);
-    watcher.onDidCreate(this.schedule, null, this.disposables);
-    watcher.onDidDelete(this.schedule, null, this.disposables);
+    watcher.onDidChange(this.onFileChange, null, this.disposables);
+    watcher.onDidCreate(this.onFileChange, null, this.disposables);
+    watcher.onDidDelete(this.onFileChange, null, this.disposables);
     this.disposables.push(watcher);
 
     // HEAD, the index and packed refs sit directly in .git; loose refs are below refs. Watching
@@ -277,7 +280,7 @@ class GitExtension {
 
   private watchGit(target: string, recursive: boolean): void {
     try {
-      const watcher = fs.watch(target, { recursive }, this.schedule);
+      const watcher = fs.watch(target, { recursive }, this.onGitChange);
       // Deleting the repository raises an error that would otherwise be uncaught.
       watcher.on('error', () => watcher.close());
       this.disposables.push({ dispose: () => watcher.close() });
@@ -286,14 +289,33 @@ class GitExtension {
     }
   }
 
-  private schedule = (): void => {
+  private onFileChange = (uri: vscode.Uri): void => {
+    this.changedPaths.add(uri.fsPath);
+    this.schedule();
+  };
+
+  private onGitChange = (): void => {
+    this.gitChanged = true;
+    this.schedule();
+  };
+
+  private schedule(): void {
     if (!this.config().get<boolean>('autoRefresh', true)) return;
     if (this.debounce) clearTimeout(this.debounce);
     this.debounce = setTimeout(() => {
-      if (this.watchingRoot !== this.service?.root) return;
-      void this.refresh();
+      const paths = [...this.changedPaths];
+      const gitChanged = this.gitChanged;
+      this.changedPaths.clear();
+      this.gitChanged = false;
+      const service = this.service;
+      if (this.watchingRoot !== service?.root) return;
+      // Build output and other ignored files change neither the status nor a diff.
+      void (async () => {
+        if (!gitChanged && paths.length > 0 && (await service.allIgnored(paths))) return;
+        await this.refresh();
+      })();
     }, 450);
-  };
+  }
 
   dispose(): void {
     this.disposed = true;

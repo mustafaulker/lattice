@@ -13,6 +13,7 @@ Notable changes to Lattice Git, following [Keep a Changelog](https://keepachange
 
 - Going back to a tab or to a log or merge request filter shows what was read before, and reads it again only when the repository has changed; merge requests and pipelines are read again after a minute.
 - An action reads the repository once instead of several times, and polling stops while the window is hidden.
+- Changes to ignored files, such as build output, no longer refresh the window.
 
 ### Fixed
 
