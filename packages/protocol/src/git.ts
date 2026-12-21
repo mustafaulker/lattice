@@ -264,6 +264,19 @@ export interface GitPipeline {
   created: number;
 }
 
+/** One job of a pipeline; GitHub has no stages, so its jobs share one. */
+export interface GitPipelineJob {
+  id: number;
+  name: string;
+  stage: string;
+  status: GitPipelineStatus;
+  url: string;
+  /** Seconds it ran, when it has run. */
+  duration?: number;
+  /** A failure that does not fail the pipeline. */
+  allowFailure?: boolean;
+}
+
 export interface GitHostingParams {
   /** Remote to read; the current branch's remote or `origin` when absent. */
   remote?: string;
@@ -300,6 +313,7 @@ export interface GitReviewParams {
   sourceBranch: string;
   targetBranch: string;
   fork: boolean;
+  state: GitReviewState;
 }
 
 export interface GitReviewFetchResult extends GitActionResult {

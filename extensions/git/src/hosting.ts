@@ -6,8 +6,9 @@ import type {
   GitHostingResult,
   GitMergeRequest,
   GitPipeline,
-  GitReviewState,
+  GitPipelineJob,
   GitPipelineStatus,
+  GitReviewState,
   GitRemote,
 } from '@lattice/protocol';
 
@@ -151,6 +152,84 @@ export class Hosting {
       if (error instanceof SignInNeeded) {
         return { projects, project, state: 'signin', reason: error.reason, resetAt: error.resetAt };
       }
+      throw error;
+    }
+  }
+
+  /**
+   * The commits a merge request compares: where it starts and its head. The server keeps them
+   * after a merge or a close, when the branch is often gone.
+   */
+  async reviewCommits(project: GitHostingProject, number: number): Promise<{ base: string; head: string }> {
+    const token = await this.token(project, false);
+    const id = Math.trunc(number);
+    try {
+      if (project.kind === 'gitlab') {
+        const review = await this.get<{
+          sha?: string;
+          diff_refs?: { base_sha?: string; head_sha?: string } | null;
+        }>(project, token, `/projects/${encodeURIComponent(project.path)}/merge_requests/${id}`);
+        const base = review.diff_refs?.base_sha;
+        const head = review.diff_refs?.head_sha ?? review.sha;
+        if (!base || !head) throw new Error(`Merge request !${id} has no changes to show yet.`);
+        return { base, head };
+      }
+      const review = await this.get<{ base: { sha: string }; head: { sha: string } }>(
+        project,
+        token,
+        `/repos/${project.path}/pulls/${id}`,
+      );
+      return { base: review.base.sha, head: review.head.sha };
+    } catch (error) {
+      if (error instanceof SignInNeeded) throw new Error(`Sign in to ${project.host} first.`);
+      throw error;
+    }
+  }
+
+  /** The jobs of one pipeline, in the order their stages run. */
+  async jobs(project: GitHostingProject, pipeline: number): Promise<GitPipelineJob[]> {
+    const token = await this.token(project, false);
+    const id = Math.trunc(pipeline);
+    try {
+      if (project.kind === 'gitlab') {
+        const items = await this.get<GitLabJob[]>(
+          project,
+          token,
+          `/projects/${encodeURIComponent(project.path)}/pipelines/${id}/jobs`,
+          { per_page: '100' },
+        );
+        // Jobs are created stage by stage, so the order of their ids is the order the stages run.
+        return [...items]
+          .sort((a, b) => a.id - b.id)
+          .map((job) => ({
+            id: job.id,
+            name: job.name,
+            stage: job.stage,
+            status: gitLabStatus(job.status),
+            url: job.web_url,
+            duration: job.duration ?? undefined,
+            allowFailure: job.allow_failure,
+          }));
+      }
+      const result = await this.get<{ jobs: GitHubJob[] }>(
+        project,
+        token,
+        `/repos/${project.path}/actions/runs/${id}/jobs`,
+        { per_page: '100' },
+      );
+      return result.jobs.map((job) => ({
+        id: job.id,
+        name: job.name,
+        stage: 'Jobs',
+        status: gitHubStatus(job.status, job.conclusion),
+        url: job.html_url,
+        duration:
+          job.started_at && job.completed_at
+            ? seconds(job.completed_at) - seconds(job.started_at)
+            : undefined,
+      }));
+    } catch (error) {
+      if (error instanceof SignInNeeded) throw new Error(`Sign in to ${project.host} first.`);
       throw error;
     }
   }
@@ -452,6 +531,26 @@ interface GitLabPipeline {
   name?: string | null;
   source?: string;
   created_at: string;
+}
+
+interface GitLabJob {
+  id: number;
+  name: string;
+  stage: string;
+  status: string;
+  web_url: string;
+  duration?: number | null;
+  allow_failure?: boolean;
+}
+
+interface GitHubJob {
+  id: number;
+  name: string;
+  status: string | null;
+  conclusion: string | null;
+  html_url: string;
+  started_at?: string | null;
+  completed_at?: string | null;
 }
 
 interface GitHubPerson {

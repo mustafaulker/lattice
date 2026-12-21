@@ -168,4 +168,5 @@ export const GIT_METHODS = {
   hostingSignOut: 'git/hostingSignOut',
   reviewCheckout: 'git/reviewCheckout',
   reviewFetch: 'git/reviewFetch',
+  pipelineJobs: 'git/pipelineJobs',
 } as const;

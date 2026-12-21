@@ -2839,14 +2839,10 @@
   color: var(--lat-green);
 }
 
-.git-hosting-row.draft .git-hosting-icon,
-.git-hosting-row.status-canceled .git-hosting-icon,
-.git-hosting-row.status-skipped .git-hosting-icon,
-.git-hosting-row.status-manual .git-hosting-icon {
+.git-hosting-row.draft .git-hosting-icon {
   color: var(--lat-fg-faint);
 }
 
-.git-hosting-row.status-failed .git-hosting-icon,
 .git-hosting-row.state-closed .git-hosting-icon {
   color: var(--lat-red);
 }
@@ -2860,8 +2856,43 @@
   color: var(--lat-red);
 }
 
-.git-hosting-row.status-pending .git-hosting-icon {
+.git-hosting-row.selected {
+  background: var(--lat-accent-soft);
+  box-shadow: inset 2px 0 0 var(--lat-accent);
+}
+
+.git-hosting-chevron {
+  flex: none;
+  margin-right: calc(var(--lat-space-2) * -1);
+  color: var(--lat-fg-faint);
+}
+
+/* A pipeline or job status: green passed, red failed, amber allowed to fail or waiting. */
+.git-status-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--lat-fg-faint);
+}
+
+.git-status-icon.status-success {
+  color: var(--lat-green);
+}
+
+.git-status-icon.status-failed {
+  color: var(--lat-red);
+}
+
+.git-status-icon.status-pending,
+.git-status-icon.status-warning {
   color: var(--lat-yellow);
+}
+
+.git-status-icon.status-running {
+  color: var(--lat-accent);
 }
 
 .git-hosting-main {
@@ -2928,19 +2959,202 @@
   font-size: var(--lat-meta-size);
 }
 
-/* Row buttons show on hover and focus, over the time. */
+/* Row buttons show on hover and focus, left of the time; the browser button always shows. */
 .git-hosting-actions {
-  display: none;
+  display: inline-flex;
   flex: none;
   gap: var(--lat-space-1);
+  visibility: hidden;
 }
 
 .git-hosting-row:hover .git-hosting-actions,
-.git-hosting-row:focus-within .git-hosting-actions {
-  display: inline-flex;
+.git-hosting-row:focus-within .git-hosting-actions,
+.git-hosting-row.selected .git-hosting-actions {
+  visibility: visible;
 }
 
-.git-hosting-row:has(.git-hosting-actions):hover .git-hosting-time,
-.git-hosting-row:has(.git-hosting-actions):focus-within .git-hosting-time {
-  display: none;
+.git-hosting-open {
+  flex: none;
+  color: var(--lat-fg-faint);
+}
+
+.git-hosting-row:hover .git-hosting-open {
+  color: var(--lat-fg-dim);
+}
+
+/* ── Jobs of an open pipeline, in columns by stage ── */
+.git-pipeline-jobs {
+  display: flex;
+  gap: var(--lat-space-7);
+  margin: 0 var(--lat-space-4) var(--lat-space-4) 38px;
+  padding: var(--lat-space-5);
+  overflow-x: auto;
+  border: 1px solid var(--lat-hairline);
+  border-radius: var(--lat-radius-lg);
+  background: var(--lat-bg-side);
+}
+
+.git-pipeline-jobs.empty {
+  align-items: center;
+  gap: var(--lat-space-3);
+  color: var(--lat-fg-faint);
+  font-size: var(--lat-meta-size);
+}
+
+.git-pipeline-stage {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--lat-space-3);
+  width: 210px;
+}
+
+/* A line from one stage to the next, at the height of their first job. */
+.git-pipeline-stage + .git-pipeline-stage::before {
+  content: '';
+  position: absolute;
+  top: 37px;
+  left: calc(var(--lat-space-7) * -1);
+  width: var(--lat-space-7);
+  height: 1px;
+  background: var(--lat-hairline-strong);
+}
+
+.git-pipeline-stage-name {
+  overflow: hidden;
+  color: var(--lat-fg-faint);
+  font-size: var(--lat-label-size);
+  font-weight: 600;
+  letter-spacing: var(--lat-label-track);
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.git-pipeline-stage-jobs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lat-space-2);
+  padding: var(--lat-space-2);
+  border: 1px solid var(--lat-hairline-strong);
+  border-radius: var(--lat-radius-lg);
+  background: var(--lat-bg);
+}
+
+.git-pipeline-job {
+  display: flex;
+  align-items: center;
+  gap: var(--lat-space-3);
+  height: 30px;
+  padding: 0 var(--lat-space-3);
+  border: 0;
+  border-radius: var(--lat-radius-sm);
+  background: transparent;
+  color: var(--lat-fg);
+  font: inherit;
+  font-size: var(--lat-ui-size);
+  text-align: left;
+  cursor: pointer;
+}
+
+.git-pipeline-job:hover {
+  background: var(--lat-bg-hover);
+}
+
+.git-pipeline-job .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-pipeline-job .duration {
+  flex: none;
+  color: var(--lat-fg-faint);
+  font-family: var(--lat-mono);
+  font-size: var(--lat-mono-meta);
+}
+
+/* ── The merge request above its changes ── */
+.git-review-banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--lat-space-5);
+  padding: var(--lat-space-4) var(--lat-space-5);
+  border-bottom: 1px solid var(--lat-border);
+  background: var(--lat-bg-side);
+}
+
+.git-review-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--lat-space-2);
+  height: 22px;
+  padding: 0 var(--lat-space-4);
+  border-radius: var(--lat-radius-pill);
+  background: color-mix(in srgb, var(--lat-green) 16%, transparent);
+  color: var(--lat-green);
+  font-size: var(--lat-meta-size);
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.git-review-state.merged {
+  background: color-mix(in srgb, var(--lat-purple) 16%, transparent);
+  color: var(--lat-purple);
+}
+
+.git-review-state.closed {
+  background: color-mix(in srgb, var(--lat-red) 16%, transparent);
+  color: var(--lat-red);
+}
+
+.git-review-state.draft {
+  background: var(--lat-surface-2);
+  color: var(--lat-fg-dim);
+}
+
+.git-review-heading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.git-review-title {
+  display: flex;
+  gap: var(--lat-space-3);
+  min-width: 0;
+  font-size: var(--lat-title-size);
+  font-weight: 600;
+}
+
+.git-review-title .text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-review-title .lat-faint {
+  flex: none;
+  font-weight: 400;
+}
+
+.git-review-line {
+  overflow: hidden;
+  color: var(--lat-fg-dim);
+  font-size: var(--lat-meta-size);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-review-line .git-ref-badge {
+  display: inline-flex;
+  vertical-align: middle;
+  font-family: var(--lat-mono);
 }

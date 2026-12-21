@@ -4,6 +4,7 @@ import type {
   GitHostingResult,
   GitMergeRequest,
   GitPipeline,
+  GitPipelineJob,
   GitPipelineStatus,
   GitReviewFetchResult,
   GitReviewParams,
@@ -54,6 +55,9 @@ export function HostingView({ section }: { section: Section }) {
   const [currentBranch, setCurrentBranch] = useState(settings.pipelineBranch === 'current');
   const [result, setResult] = useState<GitHostingResult | null>(null);
   const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
+  const [refreshed, setRefreshed] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const requestSeq = useRef(0);
   const { menu, openMenu } = useMenu();
@@ -74,6 +78,7 @@ export function HostingView({ section }: { section: Section }) {
         if (requestId !== requestSeq.current) return;
         setResult(value);
         setError(null);
+        setRefreshed((count) => count + 1);
       } catch (reason) {
         // A failed background refresh keeps the list; the next one may get through.
         if (requestId === requestSeq.current && !quiet) setError(errorDetail(reason) ?? String(reason));
@@ -217,6 +222,8 @@ export function HostingView({ section }: { section: Section }) {
               project={project}
               mark={words.mark}
               current={review.state === 'open' && !review.fork && review.sourceBranch === branch}
+              selected={selected === review.number}
+              onSelect={() => setSelected(review.number)}
               onMenu={openMenu}
             />
           ))}
@@ -229,7 +236,22 @@ export function HostingView({ section }: { section: Section }) {
       ) : (
         <div className="git-hosting-list" {...list}>
           {pipelines.map((pipeline, index) => (
-            <PipelineRow key={pipeline.id} first={index === 0} pipeline={pipeline} onMenu={openMenu} />
+            <PipelineRow
+              key={pipeline.id}
+              first={index === 0}
+              pipeline={pipeline}
+              remote={project.remote}
+              expanded={expanded.has(pipeline.id)}
+              refreshed={refreshed}
+              onToggle={() =>
+                setExpanded((current) => {
+                  const next = new Set(current);
+                  if (!next.delete(pipeline.id)) next.add(pipeline.id);
+                  return next;
+                })
+              }
+              onMenu={openMenu}
+            />
           ))}
         </div>
       );
@@ -339,6 +361,8 @@ function ReviewRow({
   project,
   mark,
   current,
+  selected,
+  onSelect,
   onMenu,
 }: {
   first: boolean;
@@ -346,6 +370,8 @@ function ReviewRow({
   project: GitHostingProject;
   mark: string;
   current: boolean;
+  selected: boolean;
+  onSelect: () => void;
   onMenu: OpenMenu;
 }) {
   const params: GitReviewParams = {
@@ -354,14 +380,16 @@ function ReviewRow({
     sourceBranch: review.sourceBranch,
     targetBranch: review.targetBranch,
     fork: review.fork,
+    state: review.state,
   };
-  // A merged or closed one usually lost its branch; the server's page still shows it.
+  const shown = () => void showChanges(params, review, mark);
+  // A merged or closed one usually lost its branch, but the server keeps its changes.
   const open = review.state === 'open';
   const entries: MenuEntry[] = [
     { label: 'Open in Browser', icon: 'external', onSelect: () => openUrl(review.url) },
+    { label: 'Show Changes', icon: 'columns', onSelect: shown },
     ...(open
       ? ([
-          { label: 'Show Changes', icon: 'columns', onSelect: () => void showChanges(params) },
           {
             label: 'Check Out',
             icon: 'git-branch',
@@ -380,12 +408,23 @@ function ReviewRow({
   ];
   return (
     <div
-      className={`git-hosting-row state-${review.state} ${review.draft ? 'draft' : ''}`}
+      className={`git-hosting-row state-${review.state} ${review.draft ? 'draft' : ''} ${selected ? 'selected' : ''}`}
       data-row={review.number}
       tabIndex={first ? 0 : -1}
-      title={`${review.title}\n${review.url}`}
-      onClick={() => openUrl(review.url)}
-      onContextMenu={(event) => onMenu(event, entries)}
+      title="Double-click or press Enter to show the changes"
+      onClick={onSelect}
+      onDoubleClick={shown}
+      onKeyDown={(event) => {
+        // Enter shows the changes here; the list would only click the row.
+        if (event.key !== 'Enter' || event.target !== event.currentTarget) return;
+        event.preventDefault();
+        event.stopPropagation();
+        shown();
+      }}
+      onContextMenu={(event) => {
+        onSelect();
+        onMenu(event, entries);
+      }}
     >
       <Icon name="git-pull-request" size={14} className="git-hosting-icon" />
       <div className="git-hosting-main">
@@ -416,17 +455,16 @@ function ReviewRow({
           ))}
         </div>
       </div>
-      <span className="git-hosting-time">{displayTime(review.updated)}</span>
-      {open && (
-        <span className="git-hosting-actions">
-          <IconButton
-            icon="columns"
-            label="Show changes"
-            onClick={(event) => {
-              event.stopPropagation();
-              void showChanges(params);
-            }}
-          />
+      <span className="git-hosting-actions">
+        <IconButton
+          icon="columns"
+          label="Show changes"
+          onClick={(event) => {
+            event.stopPropagation();
+            shown();
+          }}
+        />
+        {open && (
           <IconButton
             icon="git-branch"
             label={current ? 'Already checked out' : 'Check out'}
@@ -436,8 +474,10 @@ function ReviewRow({
               void checkOut(params, project);
             }}
           />
-        </span>
-      )}
+        )}
+      </span>
+      <span className="git-hosting-time">{displayTime(review.updated)}</span>
+      <OpenButton url={review.url} label={`Open ${mark}${review.number} in the browser`} />
     </div>
   );
 }
@@ -445,13 +485,21 @@ function ReviewRow({
 function PipelineRow({
   first,
   pipeline,
+  remote,
+  expanded,
+  refreshed,
+  onToggle,
   onMenu,
 }: {
   first: boolean;
   pipeline: GitPipeline;
+  remote: string;
+  expanded: boolean;
+  /** Changes each time the list reloads, so open jobs follow it. */
+  refreshed: number;
+  onToggle: () => void;
   onMenu: OpenMenu;
 }) {
-  const status = STATUS[pipeline.status];
   const entries: MenuEntry[] = [
     { label: 'Open in Browser', icon: 'external', onSelect: () => openUrl(pipeline.url) },
     { separator: true },
@@ -459,32 +507,143 @@ function PipelineRow({
     { label: 'Copy Commit Hash', icon: 'copy', onSelect: () => void useGit.getState().copy(pipeline.sha) },
   ];
   return (
-    <div
-      className={`git-hosting-row status-${pipeline.status}`}
-      data-row={pipeline.id}
-      tabIndex={first ? 0 : -1}
-      title={`${status.label}\n${pipeline.url}`}
-      onClick={() => openUrl(pipeline.url)}
-      onContextMenu={(event) => onMenu(event, entries)}
-    >
-      <span className="git-hosting-icon" aria-label={status.label}>
-        {status.icon ? <Icon name={status.icon} size={14} /> : <span className="lat-spinner small" />}
-      </span>
-      <div className="git-hosting-main">
-        <div className="git-hosting-title">
-          <span className="text">{pipeline.title || shortSha(pipeline.sha)}</span>
+    <>
+      <div
+        className={`git-hosting-row status-${pipeline.status} ${expanded ? 'expanded' : ''}`}
+        data-row={pipeline.id}
+        tabIndex={first ? 0 : -1}
+        aria-expanded={expanded}
+        title={expanded ? 'Hide the jobs' : 'Show the jobs'}
+        onClick={onToggle}
+        onContextMenu={(event) => onMenu(event, entries)}
+      >
+        <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={11} className="git-hosting-chevron" />
+        <StatusIcon status={pipeline.status} />
+        <div className="git-hosting-main">
+          <div className="git-hosting-title">
+            <span className="text">{pipeline.title || shortSha(pipeline.sha)}</span>
+          </div>
+          <div className="git-hosting-meta">
+            <span>#{pipeline.id}</span>
+            <span className="mono">{shortRef(pipeline.ref)}</span>
+            <span className="mono">{shortSha(pipeline.sha)}</span>
+            {pipeline.source && <span>{pipeline.source.replaceAll('_', ' ')}</span>}
+            {pipeline.user && <span>{pipeline.user}</span>}
+          </div>
         </div>
-        <div className="git-hosting-meta">
-          <span>#{pipeline.id}</span>
-          <span className="mono">{shortRef(pipeline.ref)}</span>
-          <span className="mono">{shortSha(pipeline.sha)}</span>
-          {pipeline.source && <span>{pipeline.source.replaceAll('_', ' ')}</span>}
-          {pipeline.user && <span>{pipeline.user}</span>}
-        </div>
+        <span className="git-hosting-time">{displayTime(pipeline.created)}</span>
+        <OpenButton url={pipeline.url} label={`Open #${pipeline.id} in the browser`} />
       </div>
-      <span className="git-hosting-time">{displayTime(pipeline.created)}</span>
+      {expanded && <PipelineJobs remote={remote} pipeline={pipeline} refreshed={refreshed} />}
+    </>
+  );
+}
+
+/** The way to the server's page; the row itself opens nothing. */
+function OpenButton({ url, label }: { url: string; label: string }) {
+  return (
+    <IconButton
+      icon="external"
+      label={label}
+      className="git-hosting-open"
+      size={13}
+      onClick={(event) => {
+        event.stopPropagation();
+        openUrl(url);
+      }}
+    />
+  );
+}
+
+function StatusIcon({ status, allowFailure }: { status: GitPipelineStatus; allowFailure?: boolean }) {
+  const shown = STATUS[status];
+  const tone = status === 'failed' && allowFailure ? 'warning' : status;
+  return (
+    <span
+      className={`git-status-icon status-${tone}`}
+      aria-label={allowFailure && status === 'failed' ? 'Failed, allowed to fail' : shown.label}
+    >
+      {shown.icon ? (
+        <Icon name={allowFailure && status === 'failed' ? 'warning' : shown.icon} size={14} />
+      ) : (
+        <span className="lat-spinner small" />
+      )}
+    </span>
+  );
+}
+
+/** The jobs of a pipeline in columns by stage, as the server's pipeline page lays them out. */
+function PipelineJobs({
+  remote,
+  pipeline,
+  refreshed,
+}: {
+  remote: string;
+  pipeline: GitPipeline;
+  refreshed: number;
+}) {
+  const [jobs, setJobs] = useState<GitPipelineJob[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    bridge
+      .request<GitPipelineJob[]>(GIT_METHODS.pipelineJobs, { remote, id: pipeline.id })
+      .then((value) => {
+        if (!live) return;
+        setJobs(value);
+        setError(null);
+      })
+      .catch((reason) => live && setError(errorDetail(reason) ?? String(reason)));
+    return () => {
+      live = false;
+    };
+  }, [remote, pipeline.id, pipeline.status, refreshed]);
+
+  if (error) return <div className="git-pipeline-jobs empty">{error}</div>;
+  if (!jobs) {
+    return (
+      <div className="git-pipeline-jobs empty">
+        <span className="lat-spinner small" /> Loading jobs…
+      </div>
+    );
+  }
+  if (jobs.length === 0) return <div className="git-pipeline-jobs empty">No jobs.</div>;
+  const stages = [...new Set(jobs.map((job) => job.stage))].map((stage) => ({
+    stage,
+    jobs: jobs.filter((job) => job.stage === stage),
+  }));
+  return (
+    <div className="git-pipeline-jobs">
+      {stages.map(({ stage, jobs: stageJobs }) => (
+        <div key={stage} className="git-pipeline-stage">
+          <div className="git-pipeline-stage-name">{stage}</div>
+          <div className="git-pipeline-stage-jobs">
+            {stageJobs.map((job) => (
+              <button
+                key={job.id}
+                type="button"
+                className="git-pipeline-job"
+                title={`${job.name} — ${STATUS[job.status].label}${job.allowFailure && job.status === 'failed' ? ', allowed to fail' : ''}. Open its log in the browser.`}
+                onClick={() => openUrl(job.url)}
+              >
+                <StatusIcon status={job.status} allowFailure={job.allowFailure} />
+                <span className="name">{job.name}</span>
+                {job.duration !== undefined && <span className="duration">{duration(job.duration)}</span>}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
+}
+
+/** "45s", "3m 12s", "1h 4m". */
+function duration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  if (total < 60) return `${total}s`;
+  if (total < 3600) return `${Math.floor(total / 60)}m ${total % 60}s`;
+  return `${Math.floor(total / 3600)}h ${Math.floor((total % 3600) / 60)}m`;
 }
 
 /** GitLab runs merge request pipelines on `refs/merge-requests/<n>/head`; `!<n>` says the same. */
@@ -521,11 +680,25 @@ function openUrl(url: string): void {
 }
 
 /** Fetches both sides, then compares them as the merge request does: since the branches split. */
-async function showChanges(params: GitReviewParams): Promise<void> {
+async function showChanges(params: GitReviewParams, review: GitMergeRequest, mark: string): Promise<void> {
   const store = useGit.getState();
   const result = (await store.runAction(GIT_METHODS.reviewFetch, params)) as GitReviewFetchResult;
   if (result.ok && result.base && result.head) {
-    store.openCompare({ base: result.base, head: result.head, mergeBase: true });
+    store.openCompare({
+      base: result.base,
+      head: result.head,
+      mergeBase: true,
+      review: {
+        label: `${mark}${review.number}`,
+        title: review.title,
+        url: review.url,
+        state: review.state,
+        draft: review.draft,
+        author: review.author,
+        sourceBranch: review.sourceBranch,
+        targetBranch: review.targetBranch,
+      },
+    });
   }
 }
 

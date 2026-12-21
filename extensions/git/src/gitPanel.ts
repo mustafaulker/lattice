@@ -718,6 +718,11 @@ export class GitPanel {
         return this.reviewCheckout(p as unknown as GitReviewParams);
       case GIT_METHODS.reviewFetch:
         return this.reviewFetch(p as unknown as GitReviewParams);
+      case GIT_METHODS.pipelineJobs: {
+        const project = await this.hostingProject(String(p.remote ?? ''));
+        if (!project) throw new Error(`${String(p.remote)} is not a GitHub or GitLab remote.`);
+        return this.hosting.jobs(project, Number(p.id));
+      }
       case GIT_METHODS.openSettings:
         await vscode.commands.executeCommand(
           'workbench.action.openSettings',
@@ -790,31 +795,44 @@ export class GitPanel {
     return this.service.checkout({ ref: 'FETCH_HEAD', newBranch: `${prefix}-${Math.trunc(params.number)}` });
   }
 
-  /** Brings both sides of a merge request here, to compare them. */
+  /**
+   * Brings both sides of a merge request here, to compare them. An open one from this
+   * repository follows its branches as they move; any other is compared by the commits the
+   * server recorded for it, because a fork's branch is not here and a merged one is often gone.
+   */
   private async reviewFetch(params: GitReviewParams): Promise<GitReviewFetchResult> {
     const project = await this.hostingProject(params.remote);
     if (!project) return { ok: false, message: `${params.remote} is not a GitHub or GitLab remote.` };
     const target = assertBranch(params.targetBranch);
-    const base = `${params.remote}/${target}`;
-    if (!params.fork) {
+    if (params.state === 'open' && !params.fork) {
       const source = assertBranch(params.sourceBranch);
       const fetched = await this.service.fetchRefs(params.remote, [
         trackingRefspec(params.remote, target),
         trackingRefspec(params.remote, source),
       ]);
-      return fetched.ok ? { ok: true, base, head: `${params.remote}/${source}` } : fetched;
+      if (!fetched.ok) return fetched;
+      return { ok: true, base: `${params.remote}/${target}`, head: `${params.remote}/${source}` };
     }
+    const commits = await this.hosting.reviewCommits(project, params.number);
+    const base = assertSha(commits.base);
+    const head = assertSha(commits.head);
     const targetFetched = await this.service.fetchRefs(params.remote, [
       trackingRefspec(params.remote, target),
     ]);
     if (!targetFetched.ok) return targetFetched;
-    // A fork's branch has no remote-tracking ref here; its commit stands in for it.
-    const fetched = await this.service.fetchRefs(params.remote, [reviewRef(project, params.number)]);
+    // The server keeps a merge request's head under its own ref; the commit by name is the fallback.
+    let fetched = await this.service.fetchRefs(params.remote, [reviewRef(project, params.number)]);
+    if (!fetched.ok) fetched = await this.service.fetchRefs(params.remote, [head]);
     if (!fetched.ok) return fetched;
-    const head = await this.service.resolveRevision('FETCH_HEAD');
-    return head
-      ? { ok: true, base, head }
-      : { ok: false, message: 'Could not read the fetched merge request.' };
+    for (const sha of [base, head]) {
+      if (!(await this.service.resolveRevision(sha))) {
+        return {
+          ok: false,
+          message: `Commit ${sha.slice(0, 7)} of the merge request is not on ${params.remote}.`,
+        };
+      }
+    }
+    return { ok: true, base, head };
   }
 
   private async confirmLoss(reason: string): Promise<boolean> {
@@ -891,6 +909,7 @@ const NON_MUTATION_METHODS = new Set<string>([
   GIT_METHODS.hostingProject,
   GIT_METHODS.hostingSignIn,
   GIT_METHODS.hostingSignOut,
+  GIT_METHODS.pipelineJobs,
 ]);
 
 /** A branch name from a server, checked before it goes into a refspec. */

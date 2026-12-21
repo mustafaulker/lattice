@@ -72,6 +72,20 @@ export interface CompareParams {
   workingTree?: boolean;
   reverse?: boolean;
   mergeBase?: boolean;
+  /** The merge request whose changes these are, shown above them. */
+  review?: CompareReview;
+}
+
+export interface CompareReview {
+  /** `!12` on GitLab, `#12` on GitHub. */
+  label: string;
+  title: string;
+  url: string;
+  state: 'open' | 'merged' | 'closed';
+  draft: boolean;
+  author: string;
+  sourceBranch: string;
+  targetBranch: string;
 }
 
 export interface ChangesSelection {
@@ -740,7 +754,8 @@ export const useGit = create<GitUiState>((set, get) => ({
   },
 
   updateCompare(id, params) {
-    const next = compareTab(params);
+    // Other sides are no longer the merge request's changes.
+    const next = compareTab({ ...params, review: undefined });
     const { tabs, activeTab } = get();
     if (next.id === id) return;
     // The same comparison is already open: go there instead of showing it twice.
@@ -1629,15 +1644,32 @@ function compareTab(params: CompareParams): GitTab {
   const mergeBase = !workingTree && Boolean(params.mergeBase);
   const right = workingTree ? 'working tree' : (params.head ?? 'HEAD');
   const [left, shown] = reverse ? [right, params.base] : [params.base, right];
+  if (params.review) {
+    return {
+      id: `compare:review:${params.review.url}`,
+      kind: 'compare',
+      title: `${params.review.label} Changes`,
+      closable: true,
+      base: params.base,
+      head: params.head ?? 'HEAD',
+      mergeBase: true,
+      review: params.review,
+    };
+  }
   return {
     id: `compare:${left}:${shown}${mergeBase ? ':since' : ''}`,
     kind: 'compare',
-    title: `Compare ${left} ${mergeBase ? '…' : '↔'} ${shown}`,
+    title: `Compare ${short(left)} ${mergeBase ? '…' : '↔'} ${short(shown)}`,
     closable: true,
     base: params.base,
     ...(workingTree ? { workingTree, ...(reverse ? { reverse } : {}) } : { head: params.head ?? 'HEAD' }),
     ...(mergeBase ? { mergeBase } : {}),
   };
+}
+
+/** A commit hash shortened as everywhere else; names stay whole. */
+function short(revision: string): string {
+  return /^[0-9a-f]{40}$/i.test(revision) ? shortSha(revision) : revision;
 }
 
 function remotesOf(state: GitRepoState): string {

@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { FileDiff, GitCommitFile, GitCompareResult, GitRepoState } from '@lattice/protocol';
 import { GIT_METHODS } from '@lattice/protocol';
-import { EmptyState, Icon, IconButton, Loading, type IconName, type MenuEntry } from '@lattice/ui/core';
+import {
+  Button,
+  EmptyState,
+  Icon,
+  IconButton,
+  Loading,
+  type IconName,
+  type MenuEntry,
+} from '@lattice/ui/core';
 import { bridge, errorDetail } from '@lattice/ui/core';
 import { useMenu, useRowList } from './rowList';
-import { useGit, type CompareParams, type GitTab } from './store';
+import { useGit, type CompareParams, type CompareReview, type GitTab } from './store';
 import { DiffView } from './DiffView';
 import { sameDiff } from './diffSelection';
-import { dirPrefix, fileName, statusFromDiff } from './format';
+import { dirPrefix, fileName, shortSha, statusFromDiff } from './format';
 
 type CompareTab = Extract<GitTab, { kind: 'compare' }>;
 
@@ -198,6 +206,7 @@ export function CompareView({ tab }: { tab: CompareTab }) {
 
   return (
     <div className="git-compare">
+      {tab.review && <ReviewBanner review={tab.review} />}
       <CompareBar tab={tab} count={loading || error ? null : files.length} onRefresh={() => void reload()} />
       <div className="git-compare-body">{body}</div>
     </div>
@@ -231,13 +240,23 @@ function CompareBar({
   return (
     <div className="git-compare-bar">
       <Icon name="columns" size={13} className="lat-faint" />
-      <SideButton value={left} label="Left side" onClick={(event) => pickSide(event, 'left')} />
+      <SideButton
+        value={left}
+        branch={tab.review?.targetBranch}
+        label="Left side"
+        onClick={(event) => pickSide(event, 'left')}
+      />
       <IconButton
         icon="swap"
         label="Swap the sides: additions become deletions"
         onClick={() => show(right, left)}
       />
-      <SideButton value={right} label="Right side" onClick={(event) => pickSide(event, 'right')} />
+      <SideButton
+        value={right}
+        branch={tab.review?.sourceBranch}
+        label="Right side"
+        onClick={(event) => pickSide(event, 'right')}
+      />
       <div className="lat-segmented" role="group" aria-label="What to compare">
         <button
           type="button"
@@ -271,18 +290,62 @@ function CompareBar({
   );
 }
 
+/** The merge request whose changes are below, as its own page heads them. */
+function ReviewBanner({ review }: { review: CompareReview }) {
+  const state = review.draft && review.state === 'open' ? 'draft' : review.state;
+  return (
+    <div className="git-review-banner">
+      <span className={`git-review-state ${state}`}>
+        <Icon name="git-pull-request" size={11} />
+        {state}
+      </span>
+      <div className="git-review-heading">
+        <div className="git-review-title">
+          <span className="text">{review.title}</span>
+          <span className="lat-faint">{review.label}</span>
+        </div>
+        <div className="git-review-line">
+          {review.author} {review.state === 'merged' ? 'merged' : 'wants to merge'}{' '}
+          <span className="git-ref-badge remote">{review.sourceBranch}</span> into{' '}
+          <span className="git-ref-badge remote">{review.targetBranch}</span>
+          <span className="lat-faint">
+            {' '}
+            · only its own changes, since it split from {review.targetBranch}
+          </span>
+        </div>
+      </div>
+      <Button
+        icon="external"
+        onClick={() => void bridge.request(GIT_METHODS.openUrl, { url: review.url }).catch(() => undefined)}
+      >
+        Open in Browser
+      </Button>
+    </div>
+  );
+}
+
 function SideButton({
   value,
+  branch,
   label,
   onClick,
 }: {
   value: string | null;
+  /** The branch a merge request's commit belongs to, which a bare hash does not say. */
+  branch?: string;
   label: string;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
-  const name = value ?? 'Working tree';
+  const sha = value !== null && /^[0-9a-f]{40}$/i.test(value);
+  const name =
+    value === null ? 'Working tree' : sha ? `${branch ? `${branch} @ ` : ''}${shortSha(value)}` : value;
   return (
-    <button type="button" className="lat-btn git-compare-side" title={`${label}: ${name}`} onClick={onClick}>
+    <button
+      type="button"
+      className="lat-btn git-compare-side"
+      title={`${label}: ${value ?? 'Working tree'}`}
+      onClick={onClick}
+    >
       <Icon name={value === null ? 'file-diff' : 'git-branch'} size={12} />
       <span className="name">{name}</span>
       <Icon name="chevron-down" size={10} />
