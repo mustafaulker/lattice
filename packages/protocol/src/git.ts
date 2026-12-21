@@ -280,6 +280,13 @@ export interface GitHostingResult {
   project: GitHostingProject | null;
   /** `signin`: the server needs a token or a sign-in first. */
   state: 'ok' | 'signin' | 'none';
+  /**
+   * Why a sign-in is needed: the requests allowed without one are used up, the project is
+   * private or missing, or the server refused the saved token.
+   */
+  reason?: 'limit' | 'private' | 'refused';
+  /** When requests without a sign-in are allowed again, in seconds since the epoch. */
+  resetAt?: number;
   /** The signed-in user. */
   user?: string;
   reviews?: GitMergeRequest[];

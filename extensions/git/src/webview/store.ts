@@ -11,6 +11,7 @@ import type {
   GitContainingBranch,
   GitConfig,
   GitFileHistoryEntry,
+  GitHostingProject,
   GitInitPayload,
   GitInteractiveRebaseParams,
   GitLogResult,
@@ -35,7 +36,7 @@ import {
 import { bridge, errorDetail, type ToastItem } from '@lattice/ui/core';
 import { carrySelection, sameDiff } from './diffSelection';
 import { remainingMessage, restoreDraft, typedMessage } from './draft';
-import { configureDates, fileName, shortSha } from './format';
+import { configureDates, fileName, hostingNouns, shortSha } from './format';
 import { historySignature, repoSignature } from './stateSignature';
 
 export type GitTab =
@@ -61,7 +62,8 @@ export type GitTab =
   | { id: 'insights'; kind: 'insights'; title: string; closable: true }
   | ({ id: string; kind: 'compare'; title: string; closable: true } & CompareParams)
   | { id: 'console'; kind: 'console'; title: string; closable: true }
-  | { id: 'hosting'; kind: 'hosting'; title: string; closable: true };
+  | { id: 'reviews'; kind: 'reviews'; title: string; closable: true }
+  | { id: 'pipelines'; kind: 'pipelines'; title: string; closable: true };
 
 /** What a comparison shows; the left side is `base` unless `reverse` puts the working tree there. */
 export interface CompareParams {
@@ -195,8 +197,11 @@ interface GitUiState {
   openCompare(params: CompareParams): void;
   /** Shows other sides in the open comparison, keeping its place in the tab strip. */
   updateCompare(id: string, params: CompareParams): void;
-  /** Merge requests and pipelines of the repository's GitHub or GitLab remote. */
-  openHosting(): void;
+  /** The GitHub or GitLab remote that the toolbar offers merge requests and pipelines of. */
+  hostingProject: GitHostingProject | null;
+  loadHostingProject(): Promise<void>;
+  /** Merge requests or pipelines of the repository's GitHub or GitLab remote. */
+  openHosting(list: 'reviews' | 'pipelines'): void;
   setTabTitle(id: string, title: string): void;
   openConsole(): Promise<void>;
   loadConsole(): Promise<void>;
@@ -418,6 +423,7 @@ export const useGit = create<GitUiState>((set, get) => ({
     });
     configureDates(config.ui.relativeDates);
     if (payload.state) {
+      void get().loadHostingProject();
       if (payload.state.hasCommits) void get().loadLog();
       void get().loadStash();
       void get().loadWorktrees();
@@ -462,6 +468,7 @@ export const useGit = create<GitUiState>((set, get) => ({
     const current = get().repo;
     set({ revision: get().revision + 1 });
     followOpenDiff(get, set);
+    if (!current || remotesOf(current) !== remotesOf(state)) void get().loadHostingProject();
     if (current && repoSignature(current) === repoSignature(state)) return;
     const historyChanged = !current || historySignature(current) !== historySignature(state);
     if (historyChanged) historyGeneration += 1;
@@ -747,8 +754,25 @@ export const useGit = create<GitUiState>((set, get) => ({
     });
   },
 
-  openHosting() {
-    ensureTab(set, get, { id: 'hosting', kind: 'hosting', title: 'Merge Requests', closable: true });
+  hostingProject: null,
+
+  async loadHostingProject() {
+    const project = await bridge
+      .request<GitHostingProject | null>(GIT_METHODS.hostingProject)
+      .catch(() => null);
+    set({ hostingProject: project });
+  },
+
+  openHosting(list) {
+    const nouns = hostingNouns(get().hostingProject?.kind);
+    const title = list === 'reviews' ? nouns.reviews : nouns.pipelines;
+    ensureTab(
+      set,
+      get,
+      list === 'reviews'
+        ? { id: 'reviews', kind: 'reviews', title, closable: true }
+        : { id: 'pipelines', kind: 'pipelines', title, closable: true },
+    );
   },
 
   setTabTitle(id, title) {
@@ -1614,6 +1638,10 @@ function compareTab(params: CompareParams): GitTab {
     ...(workingTree ? { workingTree, ...(reverse ? { reverse } : {}) } : { head: params.head ?? 'HEAD' }),
     ...(mergeBase ? { mergeBase } : {}),
   };
+}
+
+function remotesOf(state: GitRepoState): string {
+  return state.remotes.map((remote) => `${remote.name} ${remote.url}`).join('\n');
 }
 
 /**

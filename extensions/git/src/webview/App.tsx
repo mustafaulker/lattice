@@ -49,7 +49,8 @@ const TAB_ICONS: Record<GitTab['kind'], IconName> = {
   insights: 'chart',
   compare: 'columns',
   console: 'terminal',
-  hosting: 'git-pull-request',
+  reviews: 'git-pull-request',
+  pipelines: 'pipeline',
 };
 
 export function App() {
@@ -217,7 +218,9 @@ export function App() {
           {activeTab.kind === 'insights' && <InsightsView />}
           {activeTab.kind === 'compare' && <CompareView tab={activeTab} />}
           {activeTab.kind === 'console' && <ConsoleView />}
-          {activeTab.kind === 'hosting' && <HostingView />}
+          {(activeTab.kind === 'reviews' || activeTab.kind === 'pipelines') && (
+            <HostingView key={activeTab.kind} section={activeTab.kind} />
+          )}
         </div>
         <StatusLine />
       </div>

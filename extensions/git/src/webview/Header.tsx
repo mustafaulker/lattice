@@ -8,7 +8,7 @@ import {
 import { Button, Icon, IconButton, type MenuEntry } from '@lattice/ui/core';
 import { useMenu } from './rowList';
 import { useGit } from './store';
-import { autoFetchSummary, displayTime } from './format';
+import { autoFetchSummary, displayTime, hostingNouns } from './format';
 
 const INTERVAL_PRESETS = [60, 180, 300, 600, 900, 1800];
 
@@ -34,6 +34,8 @@ export function Header() {
   const autoFetchStatus = useGit((state) => state.autoFetchStatus);
   const busy = useGit((state) => state.busy);
   const stashEntries = useGit((state) => state.stashEntries);
+  const hosting = useGit((state) => state.hostingProject);
+  const nouns = hostingNouns(hosting?.kind);
   const { menu, openMenu } = useMenu();
 
   const autoFetch = config.autoFetch;
@@ -347,6 +349,29 @@ export function Header() {
         Stash
         {stashEntries.length > 0 && <span className="count">{stashEntries.length}</span>}
       </Button>
+      {hosting && (
+        <>
+          <div className="divider" />
+          <Button
+            icon="git-pull-request"
+            className="git-header-hosting"
+            title={`${nouns.reviews} on ${hosting.host}/${hosting.path}`}
+            aria-label={nouns.reviews}
+            onClick={() => useGit.getState().openHosting('reviews')}
+          >
+            <span className="label">{nouns.reviews}</span>
+          </Button>
+          <Button
+            icon="pipeline"
+            className="git-header-hosting"
+            title={`${nouns.pipelines} on ${hosting.host}/${hosting.path}`}
+            aria-label={nouns.pipelines}
+            onClick={() => useGit.getState().openHosting('pipelines')}
+          >
+            <span className="label">{nouns.pipelines}</span>
+          </Button>
+        </>
+      )}
 
       <div className="grow" />
       {repo.operation && !busy && (

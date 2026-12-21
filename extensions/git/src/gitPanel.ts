@@ -703,6 +703,8 @@ export class GitPanel {
       }
       case GIT_METHODS.hosting:
         return this.hostingList(p as unknown as GitHostingParams);
+      case GIT_METHODS.hostingProject:
+        return (await this.hostingTarget()).project;
       case GIT_METHODS.hostingSignIn: {
         const project = await this.hostingProject(String(p.remote ?? ''));
         return project ? this.hosting.signIn(project) : false;
@@ -727,16 +729,27 @@ export class GitPanel {
     }
   }
 
-  /** Merge requests or pipelines of the asked remote, else the current branch's, `origin` or the first. */
-  private async hostingList(params: GitHostingParams): Promise<GitHostingResult> {
+  /**
+   * The remotes on GitHub or GitLab, and the one to read: the asked one, else the current
+   * branch's, `origin` or the first. Reads no server, so the toolbar can ask on every change.
+   */
+  private async hostingTarget(
+    remote?: string,
+  ): Promise<{ projects: GitHostingProject[]; project: GitHostingProject | null }> {
     const state = await this.service.getState();
     const projects = await hostingProjects(state.remotes, readHostingServers(this.scope()));
     const project =
-      projects.find((item) => item.remote === params.remote) ??
+      projects.find((item) => item.remote === remote) ??
       projects.find((item) => state.upstream?.startsWith(`${item.remote}/`)) ??
       projects.find((item) => item.remote === 'origin') ??
       projects[0] ??
       null;
+    return { projects, project };
+  }
+
+  /** Merge requests or pipelines of one remote. */
+  private async hostingList(params: GitHostingParams): Promise<GitHostingResult> {
+    const { projects, project } = await this.hostingTarget(params.remote);
     const { limit } = readConfig(this.scope()).hosting;
     const result = await this.hosting.list(projects, project, params.list, {
       limit,
@@ -875,6 +888,7 @@ const NON_MUTATION_METHODS = new Set<string>([
   GIT_METHODS.openSettings,
   GIT_METHODS.openUrl,
   GIT_METHODS.hosting,
+  GIT_METHODS.hostingProject,
   GIT_METHODS.hostingSignIn,
   GIT_METHODS.hostingSignOut,
 ]);

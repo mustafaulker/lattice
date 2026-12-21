@@ -108,7 +108,14 @@ function tokenUrl(kind: GitHostingKind, host: string): string | undefined {
 }
 
 /** The server's answer when it refused the request; the list then asks for a sign-in. */
-class SignInNeeded extends Error {}
+class SignInNeeded extends Error {
+  constructor(
+    readonly reason: 'limit' | 'private' | 'refused',
+    readonly resetAt?: number,
+  ) {
+    super(reason);
+  }
+}
 
 type Fetch = typeof fetch;
 
@@ -141,7 +148,9 @@ export class Hosting {
       const pipelines = await this.pipelines(project, token, options.limit, options.branch);
       return { projects, project, state: 'ok', user, pipelines };
     } catch (error) {
-      if (error instanceof SignInNeeded) return { projects, project, state: 'signin' };
+      if (error instanceof SignInNeeded) {
+        return { projects, project, state: 'signin', reason: error.reason, resetAt: error.resetAt };
+      }
       throw error;
     }
   }
@@ -329,10 +338,19 @@ export class Hosting {
       throw new Error(`Could not reach ${project.host}: ${errorText(error)}`);
     }
     if (response.ok) return (await response.json()) as T;
-    // Without a token a private project looks missing; with one, the token is wrong or too weak.
-    if (response.status === 401 || (!token && (response.status === 403 || response.status === 404))) {
-      throw new SignInNeeded();
+    // GitHub allows 60 requests an hour without a sign-in, counted per address: a shared
+    // office address runs out fast.
+    if (
+      response.status === 429 ||
+      (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0')
+    ) {
+      if (token) throw new Error(`${project.host} allows no more requests for now. Try again later.`);
+      const reset = Number(response.headers.get('x-ratelimit-reset'));
+      throw new SignInNeeded('limit', Number.isFinite(reset) && reset > 0 ? reset : undefined);
     }
+    // Without a token a private project looks missing; with one, the token is wrong or too weak.
+    if (response.status === 401) throw new SignInNeeded(token ? 'refused' : 'private');
+    if (!token && (response.status === 403 || response.status === 404)) throw new SignInNeeded('private');
     const detail = await response.text().catch(() => '');
     const message = /"message"\s*:\s*"([^"]+)"/.exec(detail)?.[1] ?? response.statusText;
     if (response.status === 404) {

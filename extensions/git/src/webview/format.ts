@@ -109,3 +109,10 @@ export function autoFetchSummary(
   }
   return `Auto fetch: ${cadence}`;
 }
+
+/** GitHub and GitLab name the same things differently. */
+export function hostingNouns(kind: 'github' | 'gitlab' | undefined) {
+  return kind === 'github'
+    ? { reviews: 'Pull Requests', review: 'pull request', pipelines: 'Actions', mark: '#' }
+    : { reviews: 'Merge Requests', review: 'merge request', pipelines: 'Pipelines', mark: '!' };
+}

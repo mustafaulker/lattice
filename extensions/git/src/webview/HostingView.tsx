@@ -23,16 +23,9 @@ import {
 } from '@lattice/ui/core';
 import { useMenu, useRowList } from './rowList';
 import { useGit } from './store';
-import { displayTime, shortSha } from './format';
+import { displayTime, hostingNouns, shortSha } from './format';
 
 type Section = 'reviews' | 'pipelines';
-
-/** GitHub and GitLab name the same things differently. */
-function nouns(project: GitHostingProject | null) {
-  return project?.kind === 'github'
-    ? { reviews: 'Pull Requests', review: 'pull request', pipelines: 'Actions', mark: '#' }
-    : { reviews: 'Merge Requests', review: 'merge request', pipelines: 'Pipelines', mark: '!' };
-}
 
 const REVIEW_STATES: Array<[GitReviewState | 'all', string]> = [
   ['open', 'Open'],
@@ -51,11 +44,10 @@ const STATUS: Record<GitPipelineStatus, { icon: IconName | null; label: string }
   manual: { icon: 'play', label: 'Waiting for a manual action' },
 };
 
-/** Open merge requests and recent pipelines of the repository's GitHub or GitLab remote. */
-export function HostingView() {
+/** Merge requests or recent pipelines of the repository's GitHub or GitLab remote. */
+export function HostingView({ section }: { section: Section }) {
   const settings = useGit((state) => state.config.hosting);
   const branch = useGit((state) => state.repo?.branch ?? null);
-  const [section, setSection] = useState<Section>('reviews');
   const [remote, setRemote] = useState<string | undefined>();
   const [onlyMine, setOnlyMine] = useState(settings.reviewFilter === 'mine');
   const [reviewState, setReviewState] = useState<GitReviewState | 'all'>(settings.reviewState);
@@ -97,10 +89,13 @@ export function HostingView() {
   }, [load]);
 
   const project = result?.project ?? null;
-  const words = nouns(project);
+  const words = hostingNouns(project?.kind);
+  // The remote picked here may be on the other service, which names the list differently.
   useEffect(() => {
-    if (project) useGit.getState().setTabTitle('hosting', nouns(project).reviews);
-  }, [project]);
+    if (!project) return;
+    const nouns = hostingNouns(project.kind);
+    useGit.getState().setTabTitle(section, section === 'reviews' ? nouns.reviews : nouns.pipelines);
+  }, [project, section]);
 
   // Follow pipelines that are still going; the tab only exists here while it is open.
   const pipelines = section === 'pipelines' ? (result?.pipelines ?? null) : null;
@@ -187,12 +182,10 @@ export function HostingView() {
     body = (
       <EmptyState
         icon="lock"
-        title={`Sign in to ${project.host}`}
-        hint={
-          project.tokenUrl
-            ? `Lattice reads ${words.reviews.toLowerCase()} and ${words.pipelines.toLowerCase()} with a personal access token${project.kind === 'gitlab' ? ' that has the read_api scope' : ''}. It is kept in the editor's secret storage.`
-            : `Lattice reads ${words.reviews.toLowerCase()} and ${words.pipelines.toLowerCase()} with the editor's GitHub account.`
+        title={
+          result.reason === 'limit' ? `${project.host} needs a sign-in for now` : `Sign in to ${project.host}`
         }
+        hint={signInHint(result, project, words)}
         action={
           <span className="lat-row" style={{ gap: 8 }}>
             {project.tokenUrl && (
@@ -232,7 +225,7 @@ export function HostingView() {
   } else if (project && pipelines) {
     body =
       pipelines.length === 0 ? (
-        <EmptyState icon="play" title={`No ${words.pipelines.toLowerCase()}`} />
+        <EmptyState icon="pipeline" title={`No ${words.pipelines.toLowerCase()}`} />
       ) : (
         <div className="git-hosting-list" {...list}>
           {pipelines.map((pipeline, index) => (
@@ -245,25 +238,6 @@ export function HostingView() {
   return (
     <div className="git-hosting">
       <div className="git-hosting-bar">
-        <div className="lat-segmented" role="group" aria-label="List">
-          <button
-            type="button"
-            className={section === 'reviews' ? 'on' : ''}
-            aria-pressed={section === 'reviews'}
-            onClick={() => setSection('reviews')}
-          >
-            <Icon name="git-pull-request" size={11} /> {words.reviews}
-            {reviews && <span className="lat-faint">{shownReviews?.length}</span>}
-          </button>
-          <button
-            type="button"
-            className={section === 'pipelines' ? 'on' : ''}
-            aria-pressed={section === 'pipelines'}
-            onClick={() => setSection('pipelines')}
-          >
-            <Icon name="play" size={11} /> {words.pipelines}
-          </button>
-        </div>
         {section === 'reviews' && (
           <div className="lat-segmented" role="group" aria-label="State">
             {REVIEW_STATES.map(([value, label]) => (
@@ -282,7 +256,7 @@ export function HostingView() {
         {section === 'reviews' ? (
           <div className="lat-segmented" role="group" aria-label="Whose">
             <button type="button" className={onlyMine ? '' : 'on'} onClick={() => setOnlyMine(false)}>
-              All
+              Everyone
             </button>
             <button
               type="button"
@@ -517,6 +491,27 @@ function PipelineRow({
 function shortRef(ref: string): string {
   const review = /^refs\/merge-requests\/(\d+)\/(?:head|merge|train)$/.exec(ref);
   return review ? `!${review[1]}` : ref;
+}
+
+/** Why the server wants a sign-in, and what it is used for. */
+function signInHint(
+  result: GitHostingResult,
+  project: GitHostingProject,
+  words: ReturnType<typeof hostingNouns>,
+): string {
+  const what = `${words.reviews.toLowerCase()} and ${words.pipelines.toLowerCase()}`;
+  const how = project.tokenUrl
+    ? `a personal access token${project.kind === 'gitlab' ? ' with the read_api scope' : ''}, kept in the editor's secret storage`
+    : "the editor's GitHub account";
+  if (result.reason === 'limit') {
+    const until = result.resetAt
+      ? ` until ${new Date(result.resetAt * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      : '';
+    return `${project.host} answers only 60 requests an hour without a sign-in, and this network has used them${until}. Signed in, Lattice reads ${what} with ${how}.`;
+  }
+  if (result.reason === 'refused')
+    return `${project.host} refused the saved token. Lattice reads ${what} with ${how}.`;
+  return `${project.path} is private or does not exist without a sign-in. Lattice reads ${what} with ${how}.`;
 }
 
 function openUrl(url: string): void {

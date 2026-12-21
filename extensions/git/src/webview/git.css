@@ -9,6 +9,29 @@
   background: var(--lat-chrome-gradient);
 }
 
+/* A narrower window first drops the branch under the repository name, which the branch
+   button shows too, then the words of the merge request and pipeline buttons. */
+.git-header {
+  container-type: inline-size;
+}
+
+.git-header > :not(.grow) {
+  flex: none;
+  white-space: nowrap;
+}
+
+@container (max-width: 1240px) {
+  .git-header .git-repo-pill .sub {
+    display: none;
+  }
+}
+
+@container (max-width: 1000px) {
+  .git-header .git-header-hosting .label {
+    display: none;
+  }
+}
+
 .git-header .divider {
   width: 1px;
   height: 18px;

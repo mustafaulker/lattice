@@ -163,6 +163,7 @@ export const GIT_METHODS = {
   openSettings: 'git/openSettings',
   openUrl: 'git/openUrl',
   hosting: 'git/hosting',
+  hostingProject: 'git/hostingProject',
   hostingSignIn: 'git/hostingSignIn',
   hostingSignOut: 'git/hostingSignOut',
   reviewCheckout: 'git/reviewCheckout',

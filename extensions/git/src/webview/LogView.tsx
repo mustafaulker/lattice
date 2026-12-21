@@ -577,11 +577,6 @@ export function LogView() {
                     onClick={() => void goToCommit()}
                   />
                   <IconButton
-                    icon="git-pull-request"
-                    label="Merge requests and pipelines"
-                    onClick={() => useGit.getState().openHosting()}
-                  />
-                  <IconButton
                     icon="chart"
                     label="Insights: when, who and where"
                     onClick={() => useGit.getState().openInsights()}
