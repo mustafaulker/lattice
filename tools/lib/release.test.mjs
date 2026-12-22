@@ -1,7 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   analyzeRelease,
   bumpVersion,
+  findReleaseBase,
   formatEntry,
   insertChangelogSection,
   parseCommitMessage,
@@ -218,5 +223,54 @@ describe('insertChangelogSection', () => {
     expect(() => insertChangelogSection(CHANGELOG, '0.21.0', '19.12.2026', { Fixed: ['Fix x.'] })).toThrow(
       /Invalid changelog date/,
     );
+  });
+});
+
+describe('findReleaseBase', () => {
+  let dir;
+  const git = (args) =>
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        '-c',
+        'commit.gpgsign=false',
+        '-c',
+        'tag.gpgsign=false',
+        ...args,
+      ],
+      { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+  const commit = (message, content = message) => {
+    writeFileSync(join(dir, 'file.txt'), content);
+    git(['add', '.']);
+    git(['commit', '-q', '-m', message]);
+  };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'lattice-release-'));
+    git(['init', '-q']);
+    commit('feat: first');
+    commit('chore(release): 1.0.0');
+    git(['tag', '-a', 'v1.0.0', '-m', 'Lattice 1.0.0']);
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('finds the release commit after the history under its tag was rewritten', () => {
+    git(['commit', '-q', '--amend', '-m', 'chore(release): 1.0.0', '--date=2000-01-01T00:00:00Z']);
+    commit('fix: second');
+    const { tag, base } = findReleaseBase(git, '1.0.0');
+    expect(tag).toBe('v1.0.0');
+    expect(base).not.toBe(git(['rev-parse', 'v1.0.0^{commit}']).trim());
+    expect(git(['log', '--format=%s', `${base}..HEAD`]).trim()).toBe('fix: second');
+  });
+
+  it('rejects a missing tag and a release commit that does not match its tag', () => {
+    expect(() => findReleaseBase(git, '2.0.0')).toThrow(/v2\.0\.0/);
+    commit('chore(release): 1.0.0', 'other content');
+    expect(() => findReleaseBase(git, '1.0.0')).toThrow(/does not match/);
   });
 });

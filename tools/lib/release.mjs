@@ -218,3 +218,24 @@ export function insertChangelogSection(changelog, version, date, entries) {
     : renderChangelogSection(version, date, entries);
   return after ? `${before}\n\n${section}\n\n${after}\n` : `${before}\n\n${section}\n`;
 }
+
+// Finds the commit a version was released from: its release commit on the first-parent history, matched to the
+// version tag by tree. The tag need not be an ancestor of HEAD, so a rewritten history still works.
+export function findReleaseBase(git, version) {
+  const tag = `v${version}`;
+  let tagTree;
+  try {
+    tagTree = git(['rev-parse', '--verify', '--quiet', `${tag}^{tree}`]).trim();
+  } catch {
+    throw new Error(`Release tag ${tag} for version ${version} was not found.`);
+  }
+  const subject = `chore(release): ${version}`;
+  const release = git(['log', '--first-parent', '--format=%H %T %s', 'HEAD'])
+    .split('\n')
+    .map((line) => line.split(' '))
+    .find(([, , ...words]) => words.join(' ') === subject);
+  if (!release) throw new Error(`No "${subject}" commit on the first-parent history of HEAD.`);
+  const [base, tree] = release;
+  if (tree !== tagTree) throw new Error(`"${subject}" commit ${base} does not match the content of ${tag}.`);
+  return { tag, base };
+}

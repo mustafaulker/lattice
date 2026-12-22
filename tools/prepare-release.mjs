@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { analyzeRelease, insertChangelogSection } from './lib/release.mjs';
+import { analyzeRelease, findReleaseBase, insertChangelogSection } from './lib/release.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const args = process.argv.slice(2);
@@ -42,22 +42,16 @@ function writeOutputs(values) {
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const currentVersion = manifest.version;
 let previousTag;
+let base;
 try {
-  previousTag = git(['describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*']).trim();
-} catch {
-  fail('No release tag (v*) found in history; cannot compute the release range.');
-}
-const tagVersion = previousTag.replace(/^v/, '');
-if (tagVersion !== currentVersion) {
-  fail(
-    `package.json version ${currentVersion} does not match the latest release tag ${previousTag}. ` +
-      'Restore the manifest version or remove the stray tag before releasing.',
-  );
+  ({ tag: previousTag, base } = findReleaseBase(git, currentVersion));
+} catch (error) {
+  fail(error.message);
 }
 
 let log;
 try {
-  log = git(['log', '--reverse', '--no-merges', '--format=%H%x1f%B%x1e', `${previousTag}..HEAD`]);
+  log = git(['log', '--reverse', '--no-merges', '--format=%H%x1f%B%x1e', `${base}..HEAD`]);
 } catch (error) {
   fail(`Could not read commits since ${previousTag}: ${error.message}`);
 }
