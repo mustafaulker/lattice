@@ -40,6 +40,7 @@ import {
 import { ConnectionStore } from './connectionStore';
 import { DbManager } from './dbManager';
 import { Importer } from './importer';
+import { messageOf } from './services';
 import { getWebviewHtml } from './webviewAssets';
 
 export class DbPanel {
@@ -132,7 +133,7 @@ export class DbPanel {
         kind: 'response',
         id: message.id,
         error: {
-          message: error instanceof Error ? error.message : String(error),
+          message: messageOf(error),
           detail: (error as { detail?: string }).detail,
         },
       });

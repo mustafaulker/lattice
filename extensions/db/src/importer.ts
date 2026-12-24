@@ -27,6 +27,7 @@ import {
   type PgAdminRow,
   type PgpassEntry,
 } from './importSources';
+import { messageOf } from './services';
 
 const execFileAsync = promisify(execFile);
 
@@ -398,8 +399,4 @@ async function readLeveldb(dir: string): Promise<string> {
 function shorten(path: string): string {
   const home = homedir();
   return path.startsWith(home) ? `~${path.slice(home.length)}` : path;
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

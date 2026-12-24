@@ -4,6 +4,12 @@ Notable changes to Lattice Database, following [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Fixed
+
+- A failed connection says what is wrong: no saved password, an unknown host, a closed port or a server that does not answer.
+- Redis reports why it could not connect, and at once, instead of “Redis connection failed” after several tries.
+- A long list of Redis databases scrolls instead of pushing the connections out of sight.
+
 ## [1.2.0] - 2026-12-21
 
 ### Changed

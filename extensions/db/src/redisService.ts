@@ -80,6 +80,7 @@ export class RedisService implements DbService {
   }
 
   private createConnection(database: number, ephemeral = false): RedisClientType {
+    let ready = false;
     const client = createClient({
       socket: {
         host: this.profile.host,
@@ -87,21 +88,19 @@ export class RedisService implements DbService {
         connectTimeout: this.profile.connectTimeoutMs ?? 10_000,
         ...tlsOptions(this.profile),
         signal: this.stop.signal,
-        // node-redis retries the first connect forever by default, which left
-        // the window spinning on an unreachable server. A throwaway client gives
-        // up immediately; the window's own client retries briefly, then errors.
-        reconnectStrategy: ephemeral
-          ? (false as const)
-          : (retries: number) =>
-              this.stop.signal.aborted || retries > 5
-                ? new Error('Redis connection failed')
-                : Math.min(retries * 250, 1200),
+        // node-redis would go on forever. A first connect that fails gives its cause at once; a
+        // connection that drops is tried again for a moment.
+        reconnectStrategy: (retries: number) =>
+          ephemeral || !ready || this.stop.signal.aborted || retries > 5
+            ? false
+            : Math.min(retries * 250, 1200),
       },
       username: this.profile.user || undefined,
       password: this.password || undefined,
       database,
     }) as RedisClientType;
     client.on('error', () => undefined);
+    client.once('ready', () => (ready = true));
     return client;
   }
 

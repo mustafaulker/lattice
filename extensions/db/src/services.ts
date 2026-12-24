@@ -96,6 +96,30 @@ export class ScriptError extends Error {
   }
 }
 
+/** The message for the user; a driver's own words only where they say what to do. */
+export function messageOf(error: unknown): string {
+  // `localhost` stands for two addresses: Node then reports one error for each, under an empty message.
+  const cause: unknown = error instanceof AggregateError ? error.errors[0] : error;
+  if (!(cause instanceof Error)) return String(cause);
+  const { code, hostname, port } = cause as NodeJS.ErrnoException & { hostname?: string; port?: number };
+  if (code === 'ECONNREFUSED') {
+    return `The host refused the connection on port ${port}. Check the port, and that the server is running.`;
+  }
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+    return `The host “${hostname}” was not found. Check its name and your network.`;
+  }
+  if (UNREACHABLE.has(code ?? '') || /\bconnection timeout$/i.test(cause.message)) {
+    return 'The server did not answer. Check the host, port and encryption, and your network or VPN.';
+  }
+  // The first is what pg says when it has no password to send, the second what Redis says.
+  if (/client password must be a string$|^NOAUTH\b/.test(cause.message)) {
+    return MESSAGES.noPassword;
+  }
+  return cause.message;
+}
+
+const UNREACHABLE = new Set(['ETIMEDOUT', 'EHOSTUNREACH', 'EHOSTDOWN', 'ENETUNREACH']);
+
 /** The CA file of a profile, with an error the user can act on. */
 export function readCertificate(path: string | undefined): Buffer | undefined {
   if (!path) return undefined;
@@ -115,6 +139,8 @@ export async function withinTime(work: Promise<unknown>, ms: number): Promise<vo
 }
 
 export const MESSAGES = {
+  noPassword:
+    'The server asks for a password, but this connection has none. Enter it in the connection settings.',
   lostTransaction:
     'The connection was lost and the open transaction was rolled back. Nothing was run; run it again to continue.',
   lostSettings:
