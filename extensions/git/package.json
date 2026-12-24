@@ -3,7 +3,7 @@
   "displayName": "Lattice Git",
   "description": "Your repository in one tool window: commit graph, line staging, undo, branch compare and merge requests.",
   "icon": "media/icon.png",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "publisher": "lattice",
   "license": "MIT",
   "homepage": "https://github.com/mustafaulker/lattice/blob/main/extensions/git/README.md",

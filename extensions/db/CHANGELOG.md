@@ -4,6 +4,8 @@ Notable changes to Lattice Database, following [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-24
+
 ### Fixed
 
 - A failed connection says what is wrong: no saved password, an unknown host, a closed port or a server that does not answer.

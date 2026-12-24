@@ -3,7 +3,7 @@
   "displayName": "Lattice Database",
   "description": "Your databases in one tool window: browse tables, run queries, edit rows and chart the results.",
   "icon": "media/icon.png",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "publisher": "lattice",
   "license": "MIT",
   "homepage": "https://github.com/mustafaulker/lattice/blob/main/extensions/db/README.md",

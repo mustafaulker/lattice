@@ -1,6 +1,6 @@
 {
   "name": "lattice",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "Git and database tool windows for VS Code.",
   "homepage": "https://github.com/mustafaulker/lattice#readme",

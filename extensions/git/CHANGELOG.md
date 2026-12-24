@@ -4,6 +4,12 @@ Notable changes to Lattice Git, following [Keep a Changelog](https://keepachange
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-24
+
+### Changed
+
+- No user-facing changes.
+
 ## [1.2.0] - 2026-12-21
 
 ### Added
