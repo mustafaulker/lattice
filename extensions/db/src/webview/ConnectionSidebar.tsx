@@ -736,7 +736,7 @@ export const ConnectionSidebar = memo(function ConnectionSidebar() {
               />
             </div>
             {!dbsClosed && (
-              <div className="db-redis-dbs">
+              <div className="lat-side-body db-redis-dbs">
                 {redisDatabases.map((db) => (
                   <div
                     key={db.index}
