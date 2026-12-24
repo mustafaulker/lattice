@@ -214,7 +214,13 @@ export class PgService implements SqlService {
   }
 
   private async ping(): Promise<void> {
-    await this.pool.query('select 1');
+    try {
+      await this.pool.query('select 1');
+    } catch (error) {
+      // Without SCRAM the server only says that the password is wrong.
+      const refused = (error as { code?: string }).code === '28P01';
+      throw refused && !this.password ? new Error(MESSAGES.noPassword, { cause: error }) : error;
+    }
   }
 
   async version(): Promise<string> {

@@ -38,7 +38,7 @@ import type {
 import { connectionTarget, DB_KINDS, redactPasswords } from '@lattice/protocol';
 import { ConnectionStore } from './connectionStore';
 import type { RedisService } from './redisService';
-import type { ConsoleService, DbService, SqlService } from './services';
+import { messageOf, type ConsoleService, type DbService, type SqlService } from './services';
 
 // A driver loads with the first connection that needs it, so opening an editor window stays cheap.
 const DRIVERS: Record<DbKind, (profile: ConnectionProfile, password?: string) => Promise<DbService>> = {
@@ -51,9 +51,8 @@ const CANCELLED = 'The connection was changed, closed or cancelled while it was 
 
 /** A database error with the detail and hint the server sent along. */
 function describeError(error: unknown): string {
-  if (!(error instanceof Error)) return String(error);
-  const { detail, hint } = error as Error & { detail?: string; hint?: string };
-  return [error.message, detail, hint && `Hint: ${hint}`].filter(Boolean).join('\n');
+  const { detail, hint } = error as { detail?: string; hint?: string };
+  return [messageOf(error), detail, hint && `Hint: ${hint}`].filter(Boolean).join('\n');
 }
 
 export class DbManager {
